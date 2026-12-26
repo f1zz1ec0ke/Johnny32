@@ -12,6 +12,7 @@ pub mod ads;
 pub mod clock;
 pub mod dgds;
 pub mod director;
+pub mod enlarge;
 pub mod original;
 pub mod png;
 pub mod render;

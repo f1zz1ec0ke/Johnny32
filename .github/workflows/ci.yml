@@ -82,11 +82,16 @@ jobs:
       - name: run it and watch it
         shell: powershell
         run: tools\check_windows.ps1 -Pictures pictures
+      - name: again, on a high-resolution screen
+        shell: powershell
+        run: |
+          tools\set_screen.ps1 -Width 1920 -Height 1080 -Percent 150
+          tools\check_windows.ps1 -Pictures pictures\scaled
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: settings-window
-          path: pictures/settings*.png
+          path: pictures/**/settings*.png
 
   tools:
     runs-on: ubuntu-latest

@@ -77,7 +77,7 @@ mod win {
     pub const DIB_RGB_COLORS: u32 = 0;
     pub const SRCCOPY: u32 = 0x00CC_0020;
     pub const BLACKNESS: u32 = 0x0000_0042;
-    pub const COLORONCOLOR: i32 = 3;
+    pub const LOGPIXELSX: i32 = 88;
 
     /// `MAKEINTRESOURCE(32512)`.
     pub const IDC_ARROW: usize = 32512;
@@ -219,13 +219,14 @@ mod win {
             usage: u32,
             rop: u32,
         ) -> i32;
-        pub fn SetStretchBltMode(dc: HDC, mode: i32) -> i32;
+        pub fn GetDeviceCaps(dc: HDC, index: i32) -> i32;
         pub fn PatBlt(dc: HDC, x: i32, y: i32, w: i32, h: i32, rop: u32) -> i32;
     }
 
     #[link(name = "kernel32")]
     extern "system" {
         pub fn GetModuleHandleW(name: *const u16) -> HINSTANCE;
+        pub fn GetProcAddress(module: HINSTANCE, name: *const u8) -> *mut core::ffi::c_void;
         pub fn GetTickCount64() -> u64;
         pub fn Sleep(ms: u32);
     }
@@ -241,9 +242,55 @@ fn windows_main() {
     use johnny::settings::{Settings, StoryKeeper};
     use std::path::Path;
     use johnny::director::Director;
+    use johnny::enlarge::Enlarger;
     use johnny::original::{folder, Original};
     use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
     use win::*;
+
+    /// Ask for the real pixels of the screen. A program that does not is told
+    /// that a high-resolution one is smaller than it is, and Windows then
+    /// stretches what it draws, which blurs it. This has to come before any
+    /// window.
+    ///
+    /// The newer functions are looked up, because Windows 7 and 8 do not have
+    /// them.
+    unsafe fn use_real_pixels(preview: Option<HWND>) {
+        type OfWindow = unsafe extern "system" fn(HWND) -> HANDLE;
+        type SetThread = unsafe extern "system" fn(HANDLE) -> HANDLE;
+        type SetProcess = unsafe extern "system" fn(HANDLE) -> i32;
+        type SetOld = unsafe extern "system" fn() -> i32;
+        /// `DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2`.
+        const EVERY_MONITOR: HANDLE = -4isize as HANDLE;
+
+        let user32 = GetModuleHandleW(wide("user32.dll").as_ptr());
+        let find = |name: &core::ffi::CStr| GetProcAddress(user32, name.as_ptr().cast());
+
+        if let Some(parent) = preview {
+            // The little window goes inside another program's, and the two
+            // have to measure the same way.
+            let of = find(c"GetWindowDpiAwarenessContext");
+            let set = find(c"SetThreadDpiAwarenessContext");
+            if !of.is_null() && !set.is_null() {
+                let of: OfWindow = core::mem::transmute(of);
+                let set: SetThread = core::mem::transmute(set);
+                set(of(parent));
+                return;
+            }
+        } else {
+            let set = find(c"SetProcessDpiAwarenessContext");
+            if !set.is_null() {
+                let set: SetProcess = core::mem::transmute(set);
+                if set(EVERY_MONITOR) != 0 {
+                    return;
+                }
+            }
+        }
+        let set = find(c"SetProcessDPIAware");
+        if !set.is_null() {
+            let set: SetOld = core::mem::transmute(set);
+            set();
+        }
+    }
 
     /// Collect one monitor's rectangle. `EnumDisplayMonitors` hands the callback
     /// an `LPARAM` of our choosing, which is where the `Vec` comes from.
@@ -286,6 +333,9 @@ fn windows_main() {
     /// does not dismiss the saver instantly.
     static START_X: AtomicI32 = AtomicI32::new(0);
     static START_Y: AtomicI32 = AtomicI32::new(0);
+    /// How far it may stray from there, in pixels: four, or as many as look
+    /// like four on a high-resolution screen.
+    static SLACK: AtomicI32 = AtomicI32::new(4);
     static IS_PREVIEW: AtomicBool = AtomicBool::new(false);
     /// The letterbox around each island needs painting. Only when something
     /// has damaged it: painting it every frame would flicker, since the blit
@@ -322,7 +372,8 @@ fn windows_main() {
                     GetCursorPos(&mut p);
                     let dx = p.x - START_X.load(Ordering::Relaxed);
                     let dy = p.y - START_Y.load(Ordering::Relaxed);
-                    if dx * dx + dy * dy > 16 {
+                    let slack = SLACK.load(Ordering::Relaxed);
+                    if dx * dx + dy * dy > slack * slack {
                         QUIT.store(true, Ordering::Relaxed);
                     }
                 }
@@ -368,6 +419,12 @@ fn windows_main() {
     } else {
         Mode::Saver
     };
+    unsafe {
+        use_real_pixels(match mode {
+            Mode::Preview(parent) => Some(parent),
+            _ => None,
+        });
+    }
 
     let say = |text: &str| unsafe {
         MessageBoxW(
@@ -527,6 +584,7 @@ fn windows_main() {
             // Black it out now rather than on the first drawn frame, so the
             // desktop does not show through the moment the window appears.
             let dc = GetDC(hwnd);
+            SLACK.store(4 * GetDeviceCaps(dc, LOGPIXELSX).max(96) / 96, Ordering::Relaxed);
             PatBlt(
                 dc,
                 0,
@@ -537,6 +595,28 @@ fn windows_main() {
             );
             ReleaseDC(hwnd, dc);
         }
+        if panes.is_empty() {
+            // A preview pane, or no monitors enumerated.
+            let mut client = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            GetClientRect(hwnd, &mut client);
+            panes.push(client);
+        }
+        let (sw, sh) = (
+            johnny::render::SCREEN_W as usize,
+            johnny::render::SCREEN_H as usize,
+        );
+        let mut islands: Vec<(i32, i32, Enlarger)> = panes
+            .iter()
+            .map(|pane| {
+                let (x, y, w, h) = fit(*pane, sw as i32, sh as i32);
+                (x, y, Enlarger::new((sw, sh), (w as usize, h as usize)))
+            })
+            .collect();
 
         // ---- engine ------------------------------------------------------
         let mut director = Director::new(GetTickCount64());
@@ -547,15 +627,12 @@ fn windows_main() {
         let mut keeper = (!preview).then(|| {
             StoryKeeper::new(config, Settings::own_path(), director.story_snapshot())
         });
-        let info = BITMAPINFO256 {
+        let mut info = BITMAPINFO256 {
             header: BITMAPINFOHEADER {
                 biSize: core::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                // DIB rows are DWORD-aligned. At 8bpp that needs the width to
-                // be a multiple of 4; 640 is, so the surface can be handed
-                // over without a stride fixup.
-                biWidth: johnny::render::SCREEN_W as i32,
-                // Negative height: the surface is top-down.
-                biHeight: -(johnny::render::SCREEN_H as i32),
+                // Filled in for each blit.
+                biWidth: 0,
+                biHeight: 0,
                 biPlanes: 1,
                 // 32bpp, so artwork that has more than sixteen colours can
                 // reach the screen. `Surface::colour` holds `0x00RRGGBB`,
@@ -621,14 +698,15 @@ fn windows_main() {
             }
 
             let dc = GetDC(hwnd);
-            let mut client = RECT {
-                left: 0,
-                top: 0,
-                right: 0,
-                bottom: 0,
-            };
-            GetClientRect(hwnd, &mut client);
-            if LETTERBOX.swap(false, Ordering::Relaxed) {
+            let everything = LETTERBOX.swap(false, Ordering::Relaxed);
+            if everything {
+                let mut client = RECT {
+                    left: 0,
+                    top: 0,
+                    right: 0,
+                    bottom: 0,
+                };
+                GetClientRect(hwnd, &mut client);
                 PatBlt(
                     dc,
                     0,
@@ -638,31 +716,29 @@ fn windows_main() {
                     BLACKNESS,
                 );
             }
-            SetStretchBltMode(dc, COLORONCOLOR);
-            let (sw, sh) = (
-                johnny::render::SCREEN_W as i32,
-                johnny::render::SCREEN_H as i32,
-            );
-            // No monitors enumerated (or a preview pane): fall back to the
-            // client area, still keeping the proportions.
-            let targets: &[RECT] = if panes.is_empty() {
-                std::slice::from_ref(&client)
-            } else {
-                &panes
-            };
-            for pane in targets {
-                let (x, y, w, h) = fit(*pane, sw, sh);
+            for (x, y, island) in &mut islands {
+                let mut lines = island.draw(&director.stage.surface.colour);
+                if everything {
+                    lines = 0..island.height;
+                }
+                if lines.is_empty() {
+                    continue;
+                }
+                let (w, h) = (island.width as i32, lines.len() as i32);
+                info.header.biWidth = w;
+                // Negative height: the picture is top-down.
+                info.header.biHeight = -h;
                 StretchDIBits(
                     dc,
-                    x,
-                    y,
+                    *x,
+                    *y + lines.start as i32,
                     w,
                     h,
                     0,
                     0,
-                    sw,
-                    sh,
-                    director.stage.surface.colour.as_ptr() as *const _,
+                    w,
+                    h,
+                    island.pixels[lines.start * island.width..].as_ptr() as *const _,
                     &info,
                     DIB_RGB_COLORS,
                     SRCCOPY,

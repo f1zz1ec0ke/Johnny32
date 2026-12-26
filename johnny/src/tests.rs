@@ -1080,3 +1080,90 @@ fn a_stream_that_stops_inside_a_code_is_short() {
         assert!(crate::dgds::lzw_decompress(&data, 1 << 20).len() < 1 << 20);
     }
 }
+
+// ---- the picture at the size of the screen --------------------------------
+
+/// One colour of a pixel, on the curve that `enlarge` mixes by.
+fn light(pixel: u32, shift: u32) -> f64 {
+    ((pixel >> shift & 255) as f64 / 255.0).powf(1.8)
+}
+
+#[test]
+fn whole_enlargements_only_repeat_dots() {
+    let picture: Vec<u32> = (0..64 * 48).map(|i| (i * 0x01_4B35) & 0xFF_FFFF).collect();
+    for times in 1..=4 {
+        let mut big = crate::enlarge::Enlarger::new((64, 48), (64 * times, 48 * times));
+        assert_eq!(big.draw(&picture), 0..48 * times);
+        for (i, pixel) in big.pixels.iter().enumerate() {
+            let (x, y) = (i % big.width / times, i / big.width / times);
+            assert_eq!(*pixel, picture[y * 64 + x], "{times} times, {x},{y}");
+        }
+    }
+}
+
+/// What two dots have in common has to come through a mixture unchanged.
+#[test]
+fn mixing_a_number_with_itself_changes_nothing() {
+    for n in 0..256u32 {
+        let mut one = crate::enlarge::Enlarger::new((2, 1), (1, 1));
+        one.draw(&[n << 16 | n, n << 16 | 0xFF00 | n]);
+        assert_eq!(one.pixels[0] & 0xFF_00FF, n << 16 | n);
+    }
+}
+
+/// The sea is a chequerboard. Every line and column of it has to come to the
+/// same, or there is a grid over it.
+#[test]
+fn a_chequerboard_has_no_grid_over_it() {
+    let (dark, bright) = (0x00_00A8, 0xFF_FF57);
+    let picture: Vec<u32> = (0..64 * 48)
+        .map(|i| if (i % 64 + i / 64) % 2 == 0 { dark } else { bright })
+        .collect();
+    // 1080, 1200 and 2160 lines, in the same proportion.
+    for (w, h) in [(144, 108), (160, 120), (288, 216)] {
+        let mut big = crate::enlarge::Enlarger::new((64, 48), (w, h));
+        big.draw(&picture);
+        for shift in [0, 8, 16] {
+            let even = (light(dark, shift) + light(bright, shift)) / 2.0;
+            for x in 0..w {
+                let sum: f64 = (0..h).map(|y| light(big.pixels[y * w + x], shift)).sum();
+                assert!((sum / h as f64 - even).abs() < 0.01, "{w}x{h}, column {x}");
+            }
+            for line in big.pixels.chunks_exact(w) {
+                let sum: f64 = line.iter().map(|p| light(*p, shift)).sum();
+                assert!((sum / w as f64 - even).abs() < 0.01, "{w}x{h}");
+            }
+        }
+        // And the middle of every dot is the dot.
+        for (i, dot) in picture.iter().enumerate() {
+            let (x, y) = ((i % 64 * 2 + 1) * w / 128, (i / 64 * 2 + 1) * h / 96);
+            assert_eq!(big.pixels[y * w + x], *dot);
+        }
+    }
+}
+
+/// Only what changed is drawn again, and that has to come to the same thing.
+#[test]
+fn drawing_only_the_changes_misses_nothing() {
+    // The last ones are the little preview, a screen that is too short, and
+    // no screen at all.
+    for to in [(144, 108), (100, 75), (15, 11), (64, 1), (0, 0)] {
+        let mut picture = vec![0x12_3456u32; 64 * 48];
+        let mut kept = crate::enlarge::Enlarger::new((64, 48), to);
+        assert_eq!(kept.draw(&picture), 0..to.1);
+        assert_eq!(kept.draw(&picture), 0..0);
+        let mut roll = 7usize;
+        for _ in 0..40 {
+            roll = (roll * 1103515245 + 12345) & 0x7FFF_FFFF;
+            picture[(roll >> 8) % (64 * 48)] = (roll >> 4) as u32 & 0xFF_FFFF;
+            let before = kept.pixels.clone();
+            let lines = kept.draw(&picture);
+            let mut fresh = crate::enlarge::Enlarger::new((64, 48), to);
+            fresh.draw(&picture);
+            assert!(kept.pixels == fresh.pixels, "{to:?}");
+            for (i, (a, b)) in before.iter().zip(&kept.pixels).enumerate() {
+                assert!(a == b || lines.contains(&(i / to.0)), "{to:?}, line {}", i / to.0);
+            }
+        }
+    }
+}

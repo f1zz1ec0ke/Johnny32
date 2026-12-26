@@ -25,8 +25,23 @@ public static class User {
     [DllImport(U)] public static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
     [DllImport(U, CharSet = CharSet.Unicode, EntryPoint = "SendMessageW")] public static extern IntPtr GetText(IntPtr window, uint message, IntPtr size, StringBuilder text);
     [DllImport(U)] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+    [DllImport(U)] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    [DllImport(U)] public static extern uint GetDpiForWindow(IntPtr window);
+
+    // How many colours the middles of the 640 by 480 dots have between them.
+    // The original has sixteen. Anything that blurs the picture adds more.
+    public static int DotColours(byte[] pixels, int stride, int x, int y, int w, int h) {
+        var found = new System.Collections.Generic.HashSet<int>();
+        for (int j = 0; j < 480; j++)
+            for (int i = 0; i < 640; i++)
+                found.Add(BitConverter.ToInt32(pixels, (y + (2 * j + 1) * h / 960) * stride + (x + (2 * i + 1) * w / 1280) * 4) & 0xFFFFFF);
+        return found.Count;
+    }
 }
 '@
+
+# See the screen as it is, whatever it is scaled to.
+$null = [User]::SetThreadDpiAwarenessContext([IntPtr]-4)
 
 $root = Split-Path $PSScriptRoot
 $exe = Join-Path $root 'johnny\target\release\johnny_scr.exe'
@@ -71,7 +86,7 @@ function Photograph($x, $y, $w, $h, $name) {
     $bitmap.Dispose()
     $colours = New-Object 'Collections.Generic.HashSet[int]'
     for ($i = 0; $i -lt $bytes.Length; $i += 388) { $null = $colours.Add([BitConverter]::ToInt32($bytes, $i)) }
-    @{ Colours = $colours.Count; Hash = [BitConverter]::ToString([Security.Cryptography.MD5]::Create().ComputeHash($bytes)) }
+    @{ Colours = $colours.Count; Bytes = $bytes; Stride = $bits.Stride; Hash = [BitConverter]::ToString([Security.Cryptography.MD5]::Create().ComputeHash($bytes)) }
 }
 
 function Settings-In($path) {
@@ -155,6 +170,23 @@ CurrentDay=25
     $two = Photograph $screen.X $screen.Y $screen.Width $screen.Height
     Check (-not $p.HasExited -and $one.Colours -gt 7) "the island is on the screen ($($one.Colours) colours)"
     Check ($one.Hash -ne $two.Hash) 'and moves'
+    $window = [User]::FindWindow('JohnnyCastawaySaver', 'JohnnyCastawaySaver')
+    $null = [User]::GetWindowRect($window, [ref]$box)
+    $covers = $box.L -eq $screen.X -and $box.T -eq $screen.Y -and $box.R -eq $screen.Right -and $box.B -eq $screen.Bottom
+    $scale = [User]::GetDpiForWindow($form.Handle) * 100 / 96
+    Check $covers "it covers all $($screen.Width) by $($screen.Height) pixels, at $scale%"
+    # The same sum as the screensaver's own `fit`.
+    $m = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $w, $h = $m.Width, [Math]::Floor($m.Width * 480 / 640)
+    if ($h -gt $m.Height) { $w, $h = [Math]::Floor($m.Height * 640 / 480), $m.Height }
+    if ($h -ge 960) {
+        $x = $m.X - $screen.X + [Math]::Floor(($m.Width - $w) / 2)
+        $y = $m.Y - $screen.Y + [Math]::Floor(($m.Height - $h) / 2)
+        $dots = [User]::DotColours($two.Bytes, $two.Stride, $x, $y, $w, $h)
+        Check ($dots -gt 7 -and $dots -le 16) "and every dot is sharp ($dots colours)"
+    } else {
+        "--    this screen is too small to tell whether every dot is sharp"
+    }
     $day = (Settings-In $ini)['CurrentDay']
     Check ($day -eq (Get-Date).Day) "the story is kept, under today's date ($day)"
     [User]::keybd_event(0x20, 0, 0, [UIntPtr]::Zero)
