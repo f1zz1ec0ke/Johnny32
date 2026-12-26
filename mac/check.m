@@ -4,6 +4,8 @@
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/QuartzCore.h>
 #import <ScreenSaver/ScreenSaver.h>
+#include <dlfcn.h>
+#include <sys/resource.h>
 
 #include "johnny_saver.h"
 
@@ -59,6 +61,131 @@ static ScreenSaverView *display(Class class, NSRect frame, BOOL preview) {
     windows = windows ?: [NSMutableArray array];
     [windows addObject:window];
     return view;
+}
+
+/// The pixels of an image, `0x00RRGGBB`, top row first.
+static NSData *pixels(CGImageRef image) {
+    size_t width = CGImageGetWidth(image), height = CGImageGetHeight(image);
+    NSMutableData *data = [NSMutableData dataWithLength:width * height * sizeof(uint32_t)];
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGBitmapInfo layout =
+        (CGBitmapInfo)kCGImageAlphaNoneSkipFirst | (CGBitmapInfo)kCGBitmapByteOrder32Little;
+    CGContextRef context = CGBitmapContextCreate(data.mutableBytes, width, height, 8,
+                                                 width * sizeof(uint32_t), space, layout);
+    CGContextDrawImage(context, CGRectMake(0, 0, width, height), image);
+    CGContextRelease(context);
+    CGColorSpaceRelease(space);
+    uint32_t *all = data.mutableBytes;
+    for (size_t i = 0; i < width * height; i++) {
+        all[i] &= 0xFFFFFF;
+    }
+    return data;
+}
+
+/// The middle of each of the engine's dots in an image of its picture: the
+/// picture itself, if the dots are where they should be and sharp.
+static NSData *dots(CGImageRef image) {
+    size_t width = CGImageGetWidth(image), height = CGImageGetHeight(image);
+    const uint32_t *all = pixels(image).bytes;
+    NSMutableData *data = [NSMutableData dataWithLength:JC_WIDTH * JC_HEIGHT * sizeof(uint32_t)];
+    uint32_t *dot = data.mutableBytes;
+    for (size_t y = 0; y < JC_HEIGHT; y++) {
+        for (size_t x = 0; x < JC_WIDTH; x++) {
+            *dot++ = all[(2 * y + 1) * height / (2 * JC_HEIGHT) * width +
+                         (2 * x + 1) * width / (2 * JC_WIDTH)];
+        }
+    }
+    return data;
+}
+
+/// How far apart two pictures are where they differ most, of 255.
+static int apart(NSData *one, const uint32_t *two) {
+    const uint32_t *dot = one.bytes;
+    int most = 0;
+    for (size_t i = 0; i < JC_WIDTH * JC_HEIGHT; i++) {
+        for (int shift = 0; shift < 24; shift += 8) {
+            most = MAX(most, abs((int)(dot[i] >> shift & 255) - (int)(two[i] >> shift & 255)));
+        }
+    }
+    return most;
+}
+
+static CGImageRef contents(ScreenSaverView *view) {
+    return (__bridge CGImageRef)island(view).contents;
+}
+
+/// A view that the picture does not go into a whole number of times.
+static void compareEnlarged(ScreenSaverView *view, const uint32_t *want) {
+    CGFloat scale = view.window.backingScaleFactor;
+    size_t width = (size_t)(view.bounds.size.width * scale);
+    size_t height = (size_t)(view.bounds.size.height * scale);
+    CGImageRef shown = contents(view);
+    BOOL fits = CGImageGetWidth(shown) == width && CGImageGetHeight(shown) == height &&
+                CGRectEqualToRect(island(view).frame, view.bounds);
+    check(fits, [NSString stringWithFormat:@"the island is enlarged to %zu by %zu pixels", width,
+                                           height]);
+    if (!fits) {
+        return;
+    }
+    JCEnlarger *enlarger = jc_enlarger_new(width, height);
+    const uint32_t *even = jc_enlarge(enlarger, want);
+    check(memcmp(pixels(shown).bytes, even, width * height * sizeof *even) == 0,
+          @"with every dot the same size");
+    jc_enlarger_free(enlarger);
+    check(apart(dots(shown), want) == 0, @"and each its own colour");
+
+    // And after the window server has had it. Newer SDKs leave this function
+    // out, and newer systems may, but a program could always see its own
+    // windows with it.
+    typedef CGImageRef (*Capture)(CGRect, uint32_t, uint32_t, uint32_t);
+    Capture capture = (Capture)dlsym(RTLD_DEFAULT, "CGWindowListCreateImage");
+    CGImageRef seen = capture ? capture(CGRectNull, kCGWindowListOptionIncludingWindow,
+                                        (uint32_t)view.window.windowNumber,
+                                        kCGWindowImageBoundsIgnoreFraming |
+                                            kCGWindowImageBestResolution)
+                              : NULL;
+    if (!seen || CGImageGetWidth(seen) != width || CGImageGetHeight(seen) != height) {
+        printf("--    no picture of the window itself (%zu by %zu)\n",
+               seen ? CGImageGetWidth(seen) : 0, seen ? CGImageGetHeight(seen) : 0);
+    } else {
+        // Through the display's own colours and back.
+        int most = apart(dots(seen), want);
+        check(most <= 8, [NSString stringWithFormat:@"and so it is in the window (%d of 255 off)",
+                                                    most]);
+    }
+    CGImageRelease(seen);
+}
+
+/// Seconds of processor that this program has used, or the window server.
+static double used(BOOL server) {
+    if (server) {
+        FILE *ps = popen("ps -axo time,comm | grep '[W]indowServer$'", "r");
+        double minutes = 0, seconds = 0;
+        if (fscanf(ps, "%lf:%lf", &minutes, &seconds) != 2) {
+            minutes = seconds = 0;
+        }
+        pclose(ps);
+        return minutes * 60 + seconds;
+    }
+    struct rusage r;
+    getrusage(RUSAGE_SELF, &r);
+    return r.ru_utime.tv_sec + r.ru_stime.tv_sec + (r.ru_utime.tv_usec + r.ru_stime.tv_usec) / 1e6;
+}
+
+/// Run one view by itself and see what it takes.
+static void measure(ScreenSaverView *view) {
+    [view startAnimation];
+    spin(0.5);
+    double own = used(NO), server = used(YES);
+    int count = pictures(view, 4);
+    own = used(NO) - own;
+    server = used(YES) - server;
+    CGImageRef shown = contents(view);
+    check(count >= 40, [NSString stringWithFormat:@"%zu by %zu keeps up: %d in 4s, for %.0f%% of a "
+                                                  @"processor and %.0f%% in the window server",
+                                                  CGImageGetWidth(shown), CGImageGetHeight(shown),
+                                                  count, own * 25, server * 25]);
+    [view stopAnimation];
 }
 
 /// Draw a view as high as the engine's picture and wider, and hold it to that
@@ -143,24 +270,31 @@ int main(int argc, const char **argv) {
         check(jc_step(engine, 100), @"the engine draws its title card");
         ScreenSaverView *one = display(class, NSMakeRect(0, 0, 800, JC_HEIGHT), YES);
         ScreenSaverView *two = display(class, NSMakeRect(0, 0, 1440, 960), YES);
+        ScreenSaverView *three = display(class, NSMakeRect(0, 0, 1440, 1080), YES);
         [one startAnimation];
         [two startAnimation];
+        [three startAnimation];
         spin(0.5);
         comparePicture(one, jc_picture(engine));
         check(CGRectEqualToRect(island(two).frame, CGRectMake(80, 0, 1280, 960)),
               @"a bigger display gets a bigger island, in proportion");
         check([island(two).magnificationFilter isEqual:kCAFilterNearest], @"with square pixels");
+        compareEnlarged(three, jc_picture(engine));
         jc_close(engine);
         [one stopAnimation];
         [two stopAnimation];
+        [three stopAnimation];
 
         setenv("JC_INTRO", "0", 1);
         [one startAnimation];
         [two startAnimation];
+        [three startAnimation];
         int count = pictures(one, 4);
         check(count >= 50 && count <= 74,
               [NSString stringWithFormat:@"it runs at the engine's pace: %d in 4s of 73", count]);
-        check(island(one).contents == island(two).contents, @"both displays show one island");
+        NSData *shown = dots(contents(one));
+        check([shown isEqual:dots(contents(two))] && [shown isEqual:dots(contents(three))],
+              @"every display shows one island");
         check([settings() containsString:@"NumDays=1"], @"the story is kept while it runs");
 
         [NSDistributedNotificationCenter.defaultCenter
@@ -174,6 +308,11 @@ int main(int argc, const char **argv) {
         check(pictures(one, 1) > 5, @"and starts again");
         [one stopAnimation];
         check(pictures(one, 1) == 0, @"it stops when it is told to");
+
+        CGFloat scale = one.window.backingScaleFactor;
+        measure(two);
+        measure(three);
+        measure(display(class, NSMakeRect(0, 0, 2880 / scale, 2160 / scale), YES));
 
         ScreenSaverView *thumbnail = display(class, NSMakeRect(0, 0, 296, 184), YES);
         [thumbnail startAnimation];

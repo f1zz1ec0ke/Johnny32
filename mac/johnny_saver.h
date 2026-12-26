@@ -42,6 +42,16 @@ bool jc_step(JCSaver *saver, uint64_t now_ms);
 /// no engine. Good until the next call to `jc_step` or `jc_close`.
 const uint32_t *jc_picture(const JCSaver *saver);
 
+/// Makes pictures of that size into ones of `width` by `height`, with every dot
+/// the same size. It belongs to no saver.
+typedef struct JCEnlarger JCEnlarger;
+JCEnlarger *jc_enlarger_new(size_t width, size_t height);
+void jc_enlarger_free(JCEnlarger *enlarger);
+
+/// `width` * `height` pixels, laid out like the picture. Good until the next
+/// call for this enlarger. It is quicker when little has changed since the last.
+const uint32_t *jc_enlarge(JCEnlarger *enlarger, const uint32_t *picture);
+
 /// The .WAV the last step wants played in place of whatever is playing, or
 /// NULL. Asking takes it. The bytes are good until `jc_close`.
 const uint8_t *jc_take_sound(JCSaver *saver, size_t *length);

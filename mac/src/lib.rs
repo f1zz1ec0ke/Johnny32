@@ -8,7 +8,9 @@
 
 use johnny::clock::{Local, Pace};
 use johnny::director::Director;
+use johnny::enlarge::Enlarger;
 use johnny::original::{folder, Original};
+use johnny::render::{SCREEN_H, SCREEN_W};
 use johnny::settings::{Settings, StoryKeeper};
 use johnny::sound::Sounds;
 use std::ffi::{c_char, CStr, CString, OsStr};
@@ -179,6 +181,35 @@ pub unsafe extern "C" fn jc_picture(saver: *const JCSaver) -> *const u32 {
     }
 }
 
+const PICTURE: (usize, usize) = (SCREEN_W as usize, SCREEN_H as usize);
+
+pub struct JCEnlarger(Enlarger);
+
+#[no_mangle]
+pub extern "C" fn jc_enlarger_new(width: usize, height: usize) -> *mut JCEnlarger {
+    Box::into_raw(Box::new(JCEnlarger(Enlarger::new(PICTURE, (width, height)))))
+}
+
+/// # Safety
+/// `enlarger` came from `jc_enlarger_new` and is not used again.
+#[no_mangle]
+pub unsafe extern "C" fn jc_enlarger_free(enlarger: *mut JCEnlarger) {
+    drop(Box::from_raw(enlarger));
+}
+
+/// # Safety
+/// `enlarger` came from `jc_enlarger_new`, and `picture` has as many pixels as
+/// what `jc_picture` returns.
+#[no_mangle]
+pub unsafe extern "C" fn jc_enlarge(
+    enlarger: *mut JCEnlarger,
+    picture: *const u32,
+) -> *const u32 {
+    let enlarger = &mut (*enlarger).0;
+    enlarger.draw(std::slice::from_raw_parts(picture, PICTURE.0 * PICTURE.1));
+    enlarger.pixels.as_ptr()
+}
+
 /// # Safety
 /// See `jc_error`; `length` can be written to.
 #[no_mangle]
@@ -269,6 +300,19 @@ mod tests {
             (after.story_offered, after.story_reached, after.story_date),
             (5, 4, (2026, 12, 25))
         );
+    }
+
+    #[test]
+    fn a_picture_can_be_enlarged_from_c() {
+        let picture: Vec<u32> = (0..640 * 480).map(|i| i % 640 * 0x100 + i / 640 % 256).collect();
+        unsafe {
+            let enlarger = jc_enlarger_new(1440, 1080);
+            for _ in 0..2 {
+                let big = std::slice::from_raw_parts(jc_enlarge(enlarger, picture.as_ptr()), 1440 * 1080);
+                assert_eq!((big[0], big[1440 * 1080 - 1]), (picture[0], picture[640 * 480 - 1]));
+            }
+            jc_enlarger_free(enlarger);
+        }
     }
 
     #[test]

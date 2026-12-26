@@ -24,7 +24,7 @@
 @class JohnnyCastawayPlayer;
 
 @interface JohnnyCastawayView : ScreenSaverView
-- (void)show:(id)picture message:(NSString *)message;
+- (void)show:(NSData *)picture message:(NSString *)message;
 - (void)clearSoon;
 @end
 
@@ -68,7 +68,7 @@ static NSString *configPath(void) {
     NSTimer *_timer;
     id _activity;
     NSSound *_sound;
-    id _picture;
+    NSData *_picture;
     NSString *_message;
 }
 
@@ -214,7 +214,10 @@ static NSString *configPath(void) {
         [_sound play];
     }
     if (drew) {
-        _picture = [self copyPicture];
+        // A copy, because the window server may read it while the engine
+        // draws the next one.
+        _picture = [NSData dataWithBytes:jc_picture(_saver)
+                                  length:JC_WIDTH * JC_HEIGHT * sizeof(uint32_t)];
         [self show];
     }
 }
@@ -223,22 +226,6 @@ static NSString *configPath(void) {
     for (JohnnyCastawayView *view in _views.allObjects) {
         [view show:_picture message:_message];
     }
-}
-
-/// The engine's picture as a `CGImage`. The bytes are copied, because the
-/// window server reads them while the engine draws the next one.
-- (id)copyPicture {
-    size_t stride = JC_WIDTH * sizeof(uint32_t);
-    NSData *pixels = [NSData dataWithBytes:jc_picture(_saver) length:stride * JC_HEIGHT];
-    CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)pixels);
-    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGBitmapInfo layout =
-        (CGBitmapInfo)kCGImageAlphaNoneSkipFirst | (CGBitmapInfo)kCGBitmapByteOrder32Little;
-    CGImageRef image = CGImageCreate(JC_WIDTH, JC_HEIGHT, 8, 32, stride, space, layout, provider,
-                                     NULL, false, kCGRenderingIntentDefault);
-    CGColorSpaceRelease(space);
-    CGDataProviderRelease(provider);
-    return CFBridgingRelease(image);
 }
 
 - (void)screensaverWillStop:(NSNotification *)notification {
@@ -272,10 +259,30 @@ static NSString *configPath(void) {
 
 #pragma mark - The view
 
+/// Pixels as the engine lays them out, as a `CGImage`.
+static id image(NSData *pixels, size_t width, size_t height) {
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)pixels);
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGBitmapInfo layout =
+        (CGBitmapInfo)kCGImageAlphaNoneSkipFirst | (CGBitmapInfo)kCGBitmapByteOrder32Little;
+    CGImageRef image = CGImageCreate(width, height, 8, 32, width * sizeof(uint32_t), space, layout,
+                                     provider, NULL, false, kCGRenderingIntentDefault);
+    CGColorSpaceRelease(space);
+    CGDataProviderRelease(provider);
+    return CFBridgingRelease(image);
+}
+
 @implementation JohnnyCastawayView {
     JohnnyCastawayPlayer *_player;
     CALayer *_island;
     CATextLayer *_text;
+
+    NSData *_picture;
+    /// The island, in pixels of the display and not in points.
+    size_t _width;
+    size_t _height;
+    /// NULL if the picture goes into that a whole number of times.
+    JCEnlarger *_enlarger;
 
     NSWindow *_sheet;
     NSButton *_sounds;
@@ -297,9 +304,9 @@ static NSString *configPath(void) {
         self.wantsLayer = YES;
 
         _island = [CALayer layer];
-        // Square pixels when it is blown up, but not when it is the thumbnail.
+        // For when the picture goes in a whole number of times. The rest is
+        // enlarged before it gets here.
         _island.magnificationFilter = kCAFilterNearest;
-        _island.minificationFilter = kCAFilterLinear;
         [root addSublayer:_island];
 
         _text = [CATextLayer layer];
@@ -313,29 +320,67 @@ static NSString *configPath(void) {
     return self;
 }
 
+- (void)dealloc {
+    if (_enlarger) {
+        jc_enlarger_free(_enlarger);
+    }
+}
+
 - (void)setFrameSize:(NSSize)size {
     [super setFrameSize:size];
     [self place];
 }
 
+- (void)viewDidChangeBackingProperties {
+    [super viewDidChangeBackingProperties];
+    [self place];
+}
+
 /// The largest 4:3 rectangle that fits, in the middle, with black around it.
+/// It is on whole pixels, or the display would smear it over two.
 - (void)place {
-    CGSize size = self.bounds.size;
-    CGFloat scale = MIN(size.width / JC_WIDTH, size.height / JC_HEIGHT);
-    CGFloat w = JC_WIDTH * scale, h = JC_HEIGHT * scale;
+    CGFloat scale = self.window ? self.window.backingScaleFactor : 2;
+    size_t across = (size_t)lround(self.bounds.size.width * scale);
+    size_t down = (size_t)lround(self.bounds.size.height * scale);
+    size_t width = MIN(across, down * JC_WIDTH / JC_HEIGHT);
+    size_t height = MIN(down, across * JC_HEIGHT / JC_WIDTH);
+    if (width != _width || height != _height) {
+        _width = width;
+        _height = height;
+        if (_enlarger) {
+            jc_enlarger_free(_enlarger);
+        }
+        BOOL whole = width % JC_WIDTH == 0 && height % JC_HEIGHT == 0;
+        _enlarger = whole ? NULL : jc_enlarger_new(width, height);
+    }
+
+    CGFloat w = width / scale, h = height / scale;
     [CATransaction begin];
     CATransaction.disableActions = YES;
-    _island.frame = CGRectMake((size.width - w) / 2, (size.height - h) / 2, w, h);
+    _island.frame = CGRectMake((across - width) / 2 / scale, (down - height) / 2 / scale, w, h);
+    _island.contents = [self contents];
     _text.frame = CGRectInset(_island.frame, w / 12, h / 4);
     _text.fontSize = MAX(9, h / 28);
-    _text.contentsScale = self.window ? self.window.backingScaleFactor : 2;
+    _text.contentsScale = scale;
     [CATransaction commit];
 }
 
-- (void)show:(id)picture message:(NSString *)message {
+/// The picture at the size of the island. Core Animation could enlarge it, but
+/// makes some dots wider than others: see `enlarge.rs`.
+- (id)contents {
+    if (!_picture || !_enlarger) {
+        return _picture ? image(_picture, JC_WIDTH, JC_HEIGHT) : nil;
+    }
+    const uint32_t *pixels = jc_enlarge(_enlarger, _picture.bytes);
+    size_t length = _width * _height * sizeof *pixels;
+    return image([NSData dataWithBytes:pixels length:length], _width, _height);
+}
+
+- (void)show:(NSData *)picture message:(NSString *)message {
+    _picture = picture;
     [CATransaction begin];
     CATransaction.disableActions = YES;
-    _island.contents = picture;
+    _island.contents = [self contents];
     _text.string = message;
     _text.hidden = message == nil;
     [CATransaction commit];
