@@ -6,12 +6,14 @@ name: ci
 # sweeps and the soaks take too long for here; `bash tools/check.sh` runs those
 # locally.
 #
-# The macOS and Windows jobs run only for pull requests. In a private
-# repository their minutes cost more of the allowance than Linux ones.
+# The macOS and Windows jobs do not run for a push. In a private repository
+# their minutes cost more of the allowance than Linux ones. They run for pull
+# requests, and when you press "Run workflow" on the Actions page.
 
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 jobs:
   port:
@@ -35,7 +37,7 @@ jobs:
         run: cargo clippy --release --manifest-path johnny/Cargo.toml --target x86_64-pc-windows-msvc -- -D warnings
 
   mac:
-    if: github.event_name == 'pull_request'
+    if: github.event_name != 'push'
     runs-on: macos-latest
     env:
       CFLAGS: -Werror
@@ -61,7 +63,7 @@ jobs:
         run: bash mac/check.sh
 
   windows:
-    if: github.event_name == 'pull_request'
+    if: github.event_name != 'push'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
