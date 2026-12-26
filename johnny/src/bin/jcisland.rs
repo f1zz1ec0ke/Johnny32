@@ -11,9 +11,9 @@
 //! screensaver has no use for: `JC_NOWRITE=1` skips the PNG output,
 //! `JC_FAITHFUL=1` restores the 1992 walk-router bug, `JC_HHMM=hhmm` pins the
 //! wall clock instead of stepping a phase per queue (and `StartTime` or
-//! `JC_DAWN` then says when the day begins), `JC_FROM`/`JC_TO` bound
-//! which ticks of the 16ms clock get written, and `JC_DATE=YYYY-MM-DD` pins the calendar so a
-//! holiday decoration can be seen without waiting for October.
+//! `JC_DAWN` then says when the day begins), `JC_FROM`/`JC_TO` bound which
+//! ticks of the 16ms clock get written, and `JC_DATE=YYYY-MM-DD` pins the
+//! calendar so a holiday decoration can be seen without waiting for October.
 
 use johnny::{director::Director, png, settings::Settings, tool};
 use std::process::ExitCode;

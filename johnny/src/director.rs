@@ -37,7 +37,7 @@ pub const STORY_DAYS: u8 = 11;
 /// `seg2:0x1516` calls the timer setup with 13, and `seg9:0x0781` turns that
 /// into `1000 / (13 * 18)` = 4ms per unit. The one timer the screensaver
 /// registers (`seg2:0x1522`) asks for an interval of 4 units, so its callback
-/// at `seg2:0x16CE` fires every pass of real time: it bumps the 32-bit tick
+/// at `seg2:0x16CE` fires every 16ms of real time: it bumps the 32-bit tick
 /// counter at `ds:0x2E72` and counts down the five delay slots.
 pub const MS_PER_TICK: u32 = 16;
 
