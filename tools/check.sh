@@ -34,8 +34,8 @@
 #               that quietly stops reaching a tenth of the scripts fails
 #               here in two minutes rather than waiting for the deep tier
 #
-# The last two need `original/scrantic.exe` and capstone; the rest need
-# `original/RESOURCE.001`. Nothing here needs a network.
+# Everything after the tests needs the files `tools/extract_original.py`
+# unpacks into `original/`. Nothing here needs a network.
 #
 # `JC_DEEP=1 bash tools/check.sh` runs the exhaustive case lists throughout --
 # every byte of every compressed leaf, every sequence from every starting

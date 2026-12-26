@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Export everything in RESOURCE.001 to PNGs and readable script dumps."""
+"""Export everything in RESOURCE.001 to PNGs and readable script dumps.
+
+With `--art`, export only the pictures, laid out as an art pack: a folder a
+bitmap and a file a screen, ready to be drawn over.
+"""
 
 import argparse
 import os
@@ -7,6 +11,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dgds
+import original
 
 
 def main():
@@ -16,11 +21,17 @@ def main():
     ap.add_argument('-o', '--outdir', default='assets')
     ap.add_argument('--sheets', action='store_true',
                     help='also write one contact sheet per multi-frame bitmap')
+    ap.add_argument('--art', action='store_true',
+                    help='write an art pack to draw over, and nothing else')
     args = ap.parse_args()
 
-    data = open(os.path.join(args.datadir, 'RESOURCE.001'), 'rb').read()
+    data = original.read('RESOURCE.001', args.datadir)
     records = dict((name, body) for name, body, _ in dgds.read_archive(data))
     palette = dgds.read_palette(records['JOHNCAST.PAL'])
+
+    if args.art:
+        write_pack(args.outdir, records, palette)
+        return
 
     for sub in ('backgrounds', 'sprites', 'sheets', 'scripts'):
         os.makedirs(os.path.join(args.outdir, sub), exist_ok=True)
@@ -56,6 +67,24 @@ def main():
     print('sprite frames: %d' % counts['sprites'])
     print('scripts     : %d' % counts['scripts'])
     print('\nwrote %s/' % args.outdir)
+
+
+def write_pack(outdir, records, palette):
+    """The layout `johnny/src/artpack.rs` reads."""
+    count = 0
+    for name, body in records.items():
+        if name.endswith('.SCR'):
+            os.makedirs(outdir, exist_ok=True)
+            w, h, px = dgds.read_screen(body)
+            dgds.write_png(os.path.join(outdir, name + '.png'), w, h, px, palette)
+            count += 1
+        elif name.endswith('.BMP'):
+            os.makedirs(os.path.join(outdir, name), exist_ok=True)
+            for i, (w, h, px) in enumerate(dgds.read_bitmap(body)):
+                dgds.write_png(os.path.join(outdir, name, '%03d.png' % i),
+                               w, h, px, palette, transparent=0)
+                count += 1
+    print('wrote %d images to %s/' % (count, outdir))
 
 
 def write_sheet(path, frames, palette):

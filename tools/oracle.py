@@ -22,10 +22,11 @@ import sys
 import zlib
 
 sys.path.insert(0, 'tools')
+import original
 import x86
 from x86 import _s16
 
-EXE = 'original/scrantic.exe'
+EXE = original.path('scrantic.exe')
 PORT = './johnny/target/release/jcoracle'
 
 # Where things live in the data segment.
@@ -177,7 +178,7 @@ def q_adslen():
     context is put up with that one field filled in.
     """
     import dgds
-    recs = dgds.read_archive(open('original/RESOURCE.001', 'rb').read())
+    recs = dgds.read_archive(original.read('RESOURCE.001'))
     order = ['ACTIVITY.ADS', 'BUILDING.ADS', 'FISHING.ADS', 'JOHNNY.ADS',
              'MARY.ADS', 'MISCGAG.ADS', 'STAND.ADS', 'SUZY.ADS',
              'VISITOR.ADS', 'WALKSTUF.ADS']
@@ -438,7 +439,7 @@ ADS_ACTIONS = {
 def ads_scripts():
     """Every shipped `.ADS`, decompressed, with its sequence entry points."""
     import dgds
-    recs = dgds.read_archive(open('original/RESOURCE.001', 'rb').read())
+    recs = dgds.read_archive(original.read('RESOURCE.001'))
     out = []
     # `JC_ADS_ONLY=MISCGAG.ADS` keeps to one script, so `tools/deep.sh` can
     # run the per-script queries a piece at a time.
@@ -943,7 +944,7 @@ def codec_run(m, payload, usize, limit):
 def codec_leaves():
     """Every compressed leaf, in the order both sides walk the archive."""
     import dgds
-    recs = dgds.read_archive(open('original/RESOURCE.001', 'rb').read())
+    recs = dgds.read_archive(original.read('RESOURCE.001'))
     for name, body, _ in recs:
         for path, payload in dgds.flatten(dgds.parse_chunks(body)):
             if dgds.is_compressed(name, path[-1]):
@@ -1068,7 +1069,7 @@ def ttm_bitmaps():
     """
     import dgds
     out = {}
-    recs = dgds.read_archive(open('original/RESOURCE.001', 'rb').read())
+    recs = dgds.read_archive(original.read('RESOURCE.001'))
     for name, body, _ in recs:
         if not name.endswith('.BMP'):
             continue
@@ -1082,7 +1083,7 @@ def ttm_bitmaps():
 def ttm_scripts():
     """Every shipped `.TTM`, decompressed, in the order both sides walk."""
     import dgds
-    recs = dgds.read_archive(open('original/RESOURCE.001', 'rb').read())
+    recs = dgds.read_archive(original.read('RESOURCE.001'))
     for name, body, _ in recs:
         if not name.endswith('.TTM'):
             continue
@@ -1396,7 +1397,7 @@ TICK_SCRIPT = ADS_SCRIPT
 def ttm_leaf(name):
     """One `.TTM` record's script, or None."""
     import dgds
-    recs = dgds.read_archive(open('original/RESOURCE.001', 'rb').read())
+    recs = dgds.read_archive(original.read('RESOURCE.001'))
     for rec, body, _ in recs:
         if rec != name:
             continue
@@ -1409,7 +1410,7 @@ def ttm_leaf(name):
 def ads_leaf(name):
     """One `.ADS` record's script and its `RES:` file table."""
     import dgds
-    recs = dgds.read_archive(open('original/RESOURCE.001', 'rb').read())
+    recs = dgds.read_archive(original.read('RESOURCE.001'))
     for rec, body, _ in recs:
         if rec != name:
             continue
@@ -1640,7 +1641,7 @@ def bitmap_sizes():
     """Every `.BMP` in the archive: (width, height) per frame, off `INF:`."""
     import dgds
     out = {}
-    recs = dgds.read_archive(open('original/RESOURCE.001', 'rb').read())
+    recs = dgds.read_archive(original.read('RESOURCE.001'))
     for name, body, _ in recs:
         if not name.endswith('.BMP'):
             continue

@@ -12,7 +12,8 @@
 # that finishes leaves a `.log` and, if it passed, an `.ok` marker; a piece
 # with a marker is skipped next time, so a run that is cut off picks up where
 # it stopped.
-# Delete the marker to run a piece again.
+# Delete the marker to run a piece again, or all of `deep/` after changing the
+# code: a marker says the piece passed once, not that it would now.
 #
 # When every reach piece has run, the saved reached sets are merged and held
 # to the deep floor, which is every executable word in the ten scripts.
@@ -73,7 +74,7 @@ if [ "$what" = all ] || [ "$what" = reach ]; then
     done
     echo "== reach, all pieces together"
     if ls "$out"/reach-*.ok >/dev/null 2>&1 && \
-       [ "$(ls "$out"/reach-*.ok | wc -l)" = "$(( 2 + 2 * $(ads_files | wc -w) ))" ]; then
+       [ "$(ls "$out"/reach-*.ok | wc -l)" -eq "$(( 2 + 2 * $(ads_files | wc -w) ))" ]; then
         JC_DEEP=1 python3 tools/reach.py --load="$out/reach-*.json" || fail=1
     else
         echo "   not every reach piece has run yet"

@@ -530,7 +530,7 @@ fn a_scene_that_cannot_run_ends_rather_than_hanging() {
     assert!(!inst.seek_scene(7), "an empty program has no scenes");
     inst.exhaust();
     let mut stage = ttm::Stage::new();
-    let archive = dgds::Archive::load(&[], None).expect("an empty archive");
+    let archive = dgds::Archive::default();
     assert_eq!(inst.run_frame(&mut stage, &archive), ttm::Step::Finished);
 
     // And a count or a deadline does not resurrect it: `seg10:0x1DBA` is on
@@ -602,7 +602,7 @@ fn the_clip_and_the_colours_belong_to_the_instance() {
     // that instance runs. So a scene that sets a clip does not hand it to the
     // next scene to draw -- which is what left the raft in `SJLEAVES.TTM`
     // clipped down to a few pixels.
-    let archive = dgds::Archive::load(&[], None).expect("an empty archive");
+    let archive = dgds::Archive::default();
     let mut stage = ttm::Stage::new();
 
     let setter = std::rc::Rc::new(ttm::Program {
@@ -646,7 +646,7 @@ fn a_region_that_runs_off_the_screen_is_not_drawn_at_all() {
     // empty or whose far edge is past the screen -- it does not clip it to
     // fit. Nothing in the shipped scripts reaches it, but the difference
     // between "clipped" and "not drawn" is a real one.
-    let archive = dgds::Archive::load(&[], None).expect("an empty archive");
+    let archive = dgds::Archive::default();
     let mut stage = ttm::Stage::new();
     let w = stage.surface.width as i16;
     let cases = [
@@ -735,7 +735,7 @@ fn two_files_do_not_share_bitmap_slots() {
     // The port had one set of sixteen for everything, which the `ttm` oracle
     // caught: `GJVIS5.TTM` draws from a slot it never loads, and with shared
     // slots the port drew whatever the file before it had left there.
-    let archive = dgds::Archive::load(&[], None).expect("an empty archive");
+    let archive = dgds::Archive::default();
     let mut stage = ttm::Stage::new();
     let one = std::rc::Rc::new(ttm::Program {
         name: "ONE.TTM".into(),
@@ -773,7 +773,7 @@ fn the_ellipse_opcode_draws_a_circle_the_height_decides() {
     // width operand is read by nobody. All 437 in `RESOURCE.001` are square,
     // so this has never shown -- but a port that inscribed an ellipse in the
     // rectangle would put the far edge one pixel out even on those.
-    let archive = dgds::Archive::load(&[], None).expect("an empty archive");
+    let archive = dgds::Archive::default();
     let mut stage = ttm::Stage::new();
     stage.trace = Some(Vec::new());
     let program = std::rc::Rc::new(ttm::Program {
@@ -842,4 +842,212 @@ fn a_sprite_clipped_away_does_not_tint_the_surface() {
     assert!(!s.tinted, "nothing landed inside the clip");
     s.draw_sprite(&sprite, 2, 2, Mirror::none());
     assert!(s.tinted, "this one did");
+}
+
+// ---- the clock -----------------------------------------------------------
+
+/// Run `pace` off a timer that fires every `every` ms for `ms`, and count
+/// the passes and the ticks.
+fn run(pace: &mut clock::Pace, every: usize, ms: u64) -> (u64, u64) {
+    let (mut passes, mut ticks) = (0, 0);
+    for now in (1000..=1000 + ms).step_by(every) {
+        if let Some(fires) = pace.due(now) {
+            passes += 1;
+            ticks += fires as u64;
+        }
+    }
+    (passes, ticks)
+}
+
+#[test]
+fn a_coarse_timer_does_not_slow_the_engine() {
+    for every in [1, 7, 13, 16, 40] {
+        let (passes, ticks) = run(&mut clock::Pace::new(100), every, 55_000);
+        assert!((999..=1000).contains(&passes), "{every}ms: {passes} passes");
+        assert!((3430..=3437).contains(&ticks), "{every}ms: {ticks} ticks");
+    }
+}
+
+#[test]
+fn speed_scales_both_clocks() {
+    let (passes, ticks) = run(&mut clock::Pace::new(200), 5, 55_000);
+    assert!((1998..=2000).contains(&passes), "{passes}");
+    assert!((6870..=6875).contains(&ticks), "{ticks}");
+}
+
+#[test]
+fn a_long_gap_owes_one_pass_and_a_bounded_catch_up() {
+    let mut pace = clock::Pace::new(100);
+    assert_eq!(pace.due(0), None);
+    assert_eq!(pace.due(54), None);
+    assert_eq!(pace.due(55), Some(3));
+    // The displays slept for an hour.
+    assert_eq!(pace.due(3_600_000), Some(16));
+    assert_eq!(pace.due(3_600_001), None);
+    assert_eq!(pace.due(3_600_055), Some(3));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_date_is_the_users_and_not_utc() {
+    // The system's own `date` knows where the user is. Asked on both sides,
+    // because a minute may turn over in between.
+    let ask = || {
+        let out = std::process::Command::new("date").arg("+%Y %m %d %H %M").output();
+        let text = String::from_utf8(out.expect("date").stdout).expect("text");
+        let n: Vec<u32> = text.split_whitespace().map(|w| w.parse().unwrap()).collect();
+        (n[0] as i32, n[1], n[2], n[3], n[4])
+    };
+    let before = ask();
+    let l = clock::Local::now();
+    let after = ask();
+    let got = (l.year, l.month, l.day, l.hour, l.minute);
+    assert!(got == before || got == after, "{got:?}, not {before:?}");
+}
+
+// ---- damaged data --------------------------------------------------------
+
+/// A record the way `RESOURCE.001` holds one.
+fn record(name: &str, body: &[u8]) -> Vec<u8> {
+    let mut out = name.as_bytes().to_vec();
+    out.resize(13, 0);
+    out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    out.extend_from_slice(body);
+    out
+}
+
+#[test]
+fn half_an_archive_is_refused() {
+    let mut whole = record("A.TTM", b"first");
+    let second = whole.len();
+    whole.extend(record("B.TTM", b"second"));
+    assert_eq!(dgds::Archive::load(&whole, None).expect("whole").len(), 2);
+    for n in (0..whole.len()).filter(|&n| n != second) {
+        assert!(dgds::Archive::load(&whole[..n], None).is_err(), "{n} bytes of it");
+    }
+    // Cut between two records it looks whole, and only the map can tell.
+    let mut map = vec![0u8; 19];
+    map.extend_from_slice(&2u16.to_le_bytes());
+    for offset in [0, second as u32] {
+        map.extend_from_slice(&0u32.to_le_bytes());
+        map.extend_from_slice(&offset.to_le_bytes());
+    }
+    assert!(dgds::Archive::load(&whole, Some(&map)).is_ok());
+    assert!(dgds::Archive::load(&whole[..second], Some(&map)).is_err());
+}
+
+#[test]
+fn a_damaged_stream_ends() {
+    // After a CLEAR an entry can be left pointing at itself, by way of an
+    // older one. Following that round for ever is how a bad copy used to eat
+    // all the memory there was. The seed is one that gets there at once.
+    let mut seed = 0x2545_F491_4F6C_DD1Du64;
+    for _ in 0..200 {
+        let noise: Vec<u8> = (0..3000)
+            .map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                seed as u8
+            })
+            .collect();
+        assert!(dgds::lzw_decompress(&noise, 50_000).len() <= 50_000);
+    }
+}
+
+// ---- the settings file, again --------------------------------------------
+
+/// A folder of the test's own, gone when the test is.
+struct Folder(std::path::PathBuf);
+
+impl Folder {
+    fn new(name: &str) -> Folder {
+        let dir = std::env::temp_dir().join(format!("johnny_{}_{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        Folder(dir)
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn a_file_from_notepad_is_understood() {
+    let dir = Folder::new("notepad");
+    let path = dir.0.join("johnny.ini");
+    // UTF-8 with a mark in front, and then a 1992 file with an accent in it.
+    std::fs::write(&path, "\u{feff}[ScreenSaver.ScreenAntics]\r\nSounds=0\r\n").unwrap();
+    assert!(!settings::Settings::load(&path).sounds);
+    let old = b"[ScreenSaver.ScreenAntics]\r\nSourceDir=C:\\D\x82j\x85\r\nNumDays=7\r\n";
+    std::fs::write(&path, old).unwrap();
+    assert_eq!(settings::Settings::load(&path).story_reached, 7);
+}
+
+#[test]
+fn a_folder_may_have_a_number_sign_in_it() {
+    let dir = Folder::new("sign");
+    let path = dir.0.join("johnny.ini");
+    let text = "[ScreenSaver.ScreenAntics]\n# a comment\nSourceDir=/home/me/Games #1\n";
+    std::fs::write(&path, text).unwrap();
+    assert_eq!(settings::Settings::load(&path).source_dir, "/home/me/Games #1");
+}
+
+#[test]
+fn keeping_the_story_changes_nothing_else() {
+    let dir = Folder::new("keeper");
+    let path = dir.0.join("johnny.ini");
+    let mut s = settings::Settings::default();
+    let mut keeper = settings::StoryKeeper::new(path.clone(), None, (1, 1, (0, 0, 0)));
+    keeper.keep((1, 1, (0, 0, 0)));
+    assert!(!path.exists(), "nothing moved, so nothing is written");
+    // Changed by hand while the screensaver runs.
+    s.speed = 60;
+    s.save(&path).unwrap();
+    keeper.keep((3, 2, (2026, 12, 26)));
+    (s.story_offered, s.story_reached, s.story_date) = (3, 2, (2026, 12, 26));
+    assert_eq!(settings::Settings::load(&path), s);
+}
+
+#[test]
+fn the_story_is_kept_where_the_user_can_write() {
+    // As in `System32`: there is a file to read and no writing to it. A
+    // folder that is not there refuses a write on every system, and for
+    // root as well.
+    let dir = Folder::new("spare");
+    let spare = dir.0.join("Johnny Castaway").join("johnny.ini");
+    let locked = dir.0.join("not there").join("johnny.ini");
+    let mut keeper = settings::StoryKeeper::new(locked, Some(spare.clone()), (1, 1, (0, 0, 0)));
+    keeper.keep((2, 1, (2026, 12, 26)));
+    assert_eq!(settings::Settings::load(&spare).story_offered, 2);
+    keeper.keep((3, 2, (2026, 12, 27)));
+    assert_eq!(settings::Settings::load(&spare).story_offered, 3);
+}
+
+/// A folder of the original's, copied off the floppies in small letters, and
+/// a 1992 settings file that says where it was on a 1992 machine.
+#[test]
+fn the_original_is_found_by_name_and_where_it_is_now() {
+    use crate::original::{folder, Original};
+    let dir = std::env::temp_dir().join(format!("jc-original-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let old = crate::settings::Settings {
+        source_dir: "C:\\SIERRA\\SCRANTIC".into(),
+        ..Default::default()
+    };
+    assert_eq!(folder(&old, &dir), dir, "a folder with nothing in it is not the one");
+    let Err(missing) = Original::open(&dir) else { panic!("opened an empty folder") };
+    assert!(missing.starts_with("Could not open RESOURCE.001"), "{missing}");
+
+    std::fs::write(dir.join("resource.001"), b"not an archive").unwrap();
+    let here = crate::settings::Settings {
+        source_dir: dir.to_str().unwrap().into(),
+        ..Default::default()
+    };
+    assert_eq!(folder(&here, std::path::Path::new("elsewhere")), dir);
+    let Err(damaged) = Original::open(&dir) else { panic!("opened nonsense") };
+    assert!(damaged.contains("is damaged"), "{damaged}");
+    std::fs::remove_dir_all(&dir).unwrap();
 }

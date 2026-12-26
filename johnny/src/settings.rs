@@ -14,8 +14,8 @@
 //! Johnny's story from the beginning every time the screensaver comes on,
 //! which is not a story.
 //!
-//! The file is read from beside the executable. An original `SCRANTIC.INI`
-//! is read too if there is one, so somebody's 1992 settings carry across.
+//! The file is `johnny.ini`, beside the executable. Rename an original
+//! `SCRANTIC.INI` to that and somebody's 1992 settings carry across.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -23,12 +23,16 @@ use std::path::{Path, PathBuf};
 /// The section every key lives in (`ds:0x0090`).
 pub const SECTION: &str = "ScreenSaver.ScreenAntics";
 
+/// How far the story has got: the day on offer, the day reached, and the date
+/// they last moved as year, month, day.
+pub type Story = (u8, u8, (u16, u8, u8));
+
 /// What the screensaver runs with. Defaults are the values the executable
 /// ships with in its data segment, which is what the original uses when the
 /// file is missing -- it passes the current value as the default.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
-    /// Where `RESOURCE.001` and friends live. Empty means "beside me".
+    /// Where `RESOURCE.001` and friends live. See `original::folder`.
     pub source_dir: String,
     /// Draw the island at all (`ds:0x00B6`).
     pub background: bool,
@@ -78,10 +82,14 @@ impl Settings {
     /// the defaults are what the original uses in that case too.
     pub fn load(path: &Path) -> Settings {
         let mut s = Settings::default();
-        let Ok(text) = std::fs::read_to_string(path) else {
+        let Ok(bytes) = std::fs::read(path) else {
             return s;
         };
-        let keys = parse(&text);
+        // Whatever it was typed in: Notepad may put a mark in front, and an
+        // old file may have an accent in it that is not UTF-8. Neither is a
+        // reason to throw somebody's settings away.
+        let text = String::from_utf8_lossy(&bytes);
+        let keys = parse(text.trim_start_matches('\u{feff}'));
         let flag = |k: &str, now: bool| keys.get(k).map_or(now, |v| v != "0");
         let num = |k: &str, now: u32| {
             keys.get(k).and_then(|v| v.trim().parse().ok()).unwrap_or(now)
@@ -152,7 +160,12 @@ impl Settings {
     /// long.
     pub fn with_env(mut self) -> Settings {
         fn num<T: std::str::FromStr>(key: &str) -> Option<T> {
-            std::env::var(key).ok().and_then(|v| v.parse().ok())
+            let v = std::env::var(key).ok()?;
+            let n = v.parse().ok();
+            if n.is_none() {
+                eprintln!("{key}={v} is not a number it can use, and is ignored");
+            }
+            n
         }
         if let Some(v) = num::<u32>("JC_SPEED") {
             self.speed = v.clamp(10, 400);
@@ -163,9 +176,6 @@ impl Settings {
         if let Some(v) = num::<u16>("JC_DAWN") {
             self.start_time = v;
         }
-        if let Ok(v) = std::env::var("JC_DATA") {
-            self.source_dir = v;
-        }
         if let Some(v) = num::<u8>("JC_DAY") {
             self.story_offered = v;
             self.story_reached = v;
@@ -173,45 +183,100 @@ impl Settings {
         self
     }
 
-    /// Where the settings file lives: beside the executable, unless
-    /// `JC_CONFIG` says otherwise.
+    /// Where the settings file lives: where `JC_CONFIG` says, or else
+    /// `own_path` if there is a file there, or else beside the executable.
     pub fn path() -> PathBuf {
-        if let Ok(p) = std::env::var("JC_CONFIG") {
+        if let Some(p) = std::env::var_os("JC_CONFIG") {
             return PathBuf::from(p);
+        }
+        if let Some(own) = Settings::own_path().filter(|p| p.exists()) {
+            return own;
         }
         let beside = std::env::current_exe()
             .ok()
             .and_then(|p| p.parent().map(|d| d.join("johnny.ini")));
         beside.unwrap_or_else(|| PathBuf::from("johnny.ini"))
     }
+
+    /// A place on Windows that the user can always write to. A screensaver in
+    /// `System32` runs as a user who cannot write beside it, and without this
+    /// their story would never get past the first day.
+    pub fn own_path() -> Option<PathBuf> {
+        if std::env::var_os("JC_CONFIG").is_some() {
+            return None;
+        }
+        let folder = std::env::var_os("APPDATA").filter(|d| !d.is_empty())?;
+        Some(Path::new(&folder).join("Johnny Castaway").join("johnny.ini"))
+    }
 }
 
-/// `key=value` lines under `[section]` headers, lower-cased keys, comments
-/// after `;` or `#`. Only the one section is read; anything else is skipped,
-/// so an original `SCRANTIC.INI` with other sections in it still works.
-/// Where a comment starts, if it does: the first `;` or `#` that begins the
-/// line or follows a space. Windows' own INI reader only honours one at the
-/// start of a line, but the file this port writes puts them after values too,
-/// and a hand-edited file is the whole reason to be lenient.
+/// Keeps the story in the settings file, for the screensavers.
+///
+/// The original writes it once, on its way out. The system may end a
+/// screensaver without telling it, so this writes it whenever it moves, which
+/// is a few times a day.
+pub struct StoryKeeper {
+    path: PathBuf,
+    spare: Option<PathBuf>,
+    kept: Story,
+}
+
+impl StoryKeeper {
+    /// `story` is the one `path` already has. `spare` is where to go if
+    /// `path` turns out not to be writable.
+    pub fn new(path: PathBuf, spare: Option<PathBuf>, story: Story) -> StoryKeeper {
+        StoryKeeper {
+            path,
+            spare,
+            kept: story,
+        }
+    }
+
+    pub fn keep(&mut self, story: Story) {
+        if story == self.kept {
+            return;
+        }
+        self.kept = story;
+        // Read afresh, so that nothing but the story changes: not a setting
+        // edited since we started, and not one the environment overrode.
+        let mut s = Settings::load(&self.path);
+        (s.story_offered, s.story_reached, s.story_date) = story;
+        if s.save(&self.path).is_ok() {
+            return;
+        }
+        if let Some(spare) = self.spare.take() {
+            if let Some(folder) = spare.parent() {
+                let _ = std::fs::create_dir_all(folder);
+            }
+            let _ = s.save(&spare);
+            self.path = spare;
+        }
+    }
+}
+
+/// Where a comment starts, if there is one: a `;` or `#` that begins the
+/// line, or a `;` after a space. Windows' own INI reader only honours one at
+/// the start of a line, but people write them after values too.
+///
+/// Cutting at every `;` and `#` instead would truncate a value that contains
+/// one -- `SourceDir=/home/me/Games #1` is a legal path, and silently losing
+/// half of it sends the loader looking in the wrong place.
 fn comment(line: &str) -> Option<usize> {
+    if line.starts_with('#') {
+        return Some(0);
+    }
     let bytes = line.as_bytes();
-    bytes.iter().enumerate().find_map(|(i, &c)| {
-        let marker = c == b';' || c == b'#';
-        let standalone = i == 0 || bytes[i - 1].is_ascii_whitespace();
-        (marker && standalone).then_some(i)
-    })
+    (0..bytes.len()).find(|&i| bytes[i] == b';' && (i == 0 || bytes[i - 1].is_ascii_whitespace()))
 }
 
-
+/// `key=value` lines under `[section]` headers, lower-cased keys. Only the
+/// one section is read; anything else is skipped, so an original
+/// `SCRANTIC.INI` with other sections in it still works.
 fn parse(text: &str) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     let mut inside = false;
     for line in text.lines() {
         let line = line.trim();
-        // A comment starts the line, or follows whitespace. Cutting at every
-        // `;` and `#` instead would truncate a value that contains one --
-        // `SourceDir=/home/me/Games #1` is a legal path, and silently losing
-        // half of it sends the loader looking in the wrong place.
         let line = match comment(line) {
             Some(i) => line[..i].trim(),
             None => line,

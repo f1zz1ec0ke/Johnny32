@@ -13,9 +13,10 @@
 
 use johnny::{
     ads::{self, Action},
-    dgds::Archive,
     director::{advance_scenes, Active},
-    png, ttm,
+    png,
+    settings::Settings,
+    tool, ttm,
 };
 use std::collections::HashMap;
 use std::process::ExitCode;
@@ -24,29 +25,16 @@ use std::rc::Rc;
 /// One pass is 55ms; see `director::PASS_MS`.
 const PASS_MS: u32 = johnny::director::PASS_MS;
 
-fn main() -> ExitCode {
-    let mut args = std::env::args().skip(1);
-    let record = args.next().unwrap_or_else(|| "MISCGAG.ADS".into());
-    let sequence: u16 = args.next().and_then(|s| s.parse().ok()).unwrap_or(1);
-    let cap: usize = args.next().and_then(|s| s.parse().ok()).unwrap_or(60);
-    let seed: u64 = args.next().and_then(|s| s.parse().ok()).unwrap_or(0x5EED);
+const USAGE: &str = "usage: jcplay [record.ADS] [sequence] [frames] [seed]";
 
-    let dir = std::env::var("JC_DATA").unwrap_or_else(|_| "original".into());
-    let data = match std::fs::read(format!("{dir}/RESOURCE.001")) {
-        Ok(d) => d,
-        Err(e) => {
-            eprintln!("{dir}/RESOURCE.001: {e}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let map = std::fs::read(format!("{dir}/RESOURCE.MAP")).ok();
-    let archive = match Archive::load(&data, map.as_deref()) {
-        Ok(a) => a,
-        Err(e) => {
-            eprintln!("archive: {e}");
-            return ExitCode::FAILURE;
-        }
-    };
+fn main() -> ExitCode {
+    tool::help(USAGE);
+    let mut args = std::env::args().skip(1);
+    let record = args.next().unwrap_or_else(|| "MISCGAG.ADS".into()).to_ascii_uppercase();
+    let sequence: u16 = tool::number(args.next(), 1, USAGE);
+    let cap: usize = tool::number(args.next(), 60, USAGE);
+    let seed: u64 = tool::number(args.next(), 0x5EED, USAGE);
+    let archive = tool::original(&Settings::default()).archive;
 
     let Some(mut seq) = ads::Sequencer::from_record(&archive, &record) else {
         eprintln!("no ADS record {record}");
@@ -70,14 +58,7 @@ fn main() -> ExitCode {
 
     // Set JC_NOWRITE=1 to run the engine without dumping PNGs, which is what
     // the smoke test over every sequence wants.
-    let write_frames = std::env::var("JC_NOWRITE").is_err();
-    let out = std::path::Path::new("frames");
-    if write_frames {
-        if let Err(e) = std::fs::create_dir_all(out) {
-            eprintln!("frames/: {e}");
-            return ExitCode::FAILURE;
-        }
-    }
+    let out = std::env::var_os("JC_NOWRITE").is_none().then(|| tool::frames("play"));
 
     // `JC_CHECK=1` holds the repaint model to its invariant every pass; see
     // `director::check_repaint`.
@@ -233,9 +214,9 @@ fn main() -> ExitCode {
         }
 
         if stage.has_background() {
-            if write_frames {
+            if let Some(out) = &out {
                 let path = out.join(format!("play_{frame:03}.png"));
-                let _ = png::write_indexed(
+                let wrote = png::write_indexed(
                     &path,
                     stage.surface.width,
                     stage.surface.height,
@@ -243,6 +224,10 @@ fn main() -> ExitCode {
                     stage.palette(),
                     None,
                 );
+                if let Err(e) = wrote {
+                    eprintln!("{}: {e}", path.display());
+                    return ExitCode::FAILURE;
+                }
             }
             frame += 1;
         }
@@ -275,5 +260,10 @@ fn main() -> ExitCode {
             println!("  {op:04X}  x{n}");
         }
     }
-    ExitCode::SUCCESS
+    // As in `jcisland`: a check that cannot fail the run is not a check.
+    if complaints == 0 && stage.todo_seen.is_empty() && seq.todo_seen.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }

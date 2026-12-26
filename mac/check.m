@@ -139,9 +139,8 @@ int main(int argc, const char **argv) {
         JCSaver *engine = jc_open(bundle.resourcePath.fileSystemRepresentation,
                                   getenv("JC_CONFIG"), 1, true);
         check(jc_error(engine) == NULL, @"the data is in the bundle");
-        JCLocalTime noon = {.year = 2026, .month = 7, .day = 1, .hour = 12, .minute = 0};
-        jc_step(engine, 0, noon);
-        check(jc_step(engine, 100, noon), @"the engine draws its title card");
+        jc_step(engine, 0);
+        check(jc_step(engine, 100), @"the engine draws its title card");
         ScreenSaverView *one = display(class, NSMakeRect(0, 0, 800, JC_HEIGHT), YES);
         ScreenSaverView *two = display(class, NSMakeRect(0, 0, 1440, 960), YES);
         [one startAnimation];
@@ -202,7 +201,7 @@ int main(int argc, const char **argv) {
         size_t length = 0;
         const uint8_t *wave = NULL;
         for (uint64_t now = 0; !wave && now < 600000; now += 55) {
-            jc_step(engine, now, noon);
+            jc_step(engine, now);
             wave = jc_take_sound(engine, &length);
         }
         NSSound *sound = wave ? [[NSSound alloc] initWithData:[NSData dataWithBytes:wave

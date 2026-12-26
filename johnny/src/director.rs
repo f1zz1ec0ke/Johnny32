@@ -620,24 +620,16 @@ pub fn check_repaint(active: &mut [Active], stage: &mut Stage) -> Vec<String> {
     bad
 }
 
-/// The wall clock as HHMM. `seg1:0x020F` is the C runtime's `gettime`; this
-/// is the same idea with whatever this process can see, and the host may know
-/// better -- `johnny.scr` asks Windows for the local time and sets `hhmm`.
-fn since_epoch() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
-}
-
+/// The wall clock as HHMM, the user's own. `seg1:0x020F` is the C runtime's
+/// `gettime`.
 pub fn wall_hhmm() -> u16 {
-    let secs = since_epoch() % 86_400;
-    (secs / 3600 * 100 + secs % 3600 / 60) as u16
+    crate::clock::Local::now().hhmm()
 }
 
-/// Days since the epoch. The original compares day, month and year
-/// (`seg4:0x0BBE`); one number does the same job.
+/// The user's date, as days since 1970. The original compares day, month and
+/// year (`seg4:0x0BBE`); one number does the same job.
 pub fn today() -> u32 {
-    (since_epoch() / 86_400) as u32
+    crate::clock::Local::now().days()
 }
 
 /// A calendar date to days since the epoch, so a test can ask for a holiday.
@@ -770,7 +762,8 @@ pub struct Director {
     /// (`ds:0x2D9B` against `ds:0x2D9C`, which is `day`).
     story_offered: u8,
     /// The calendar day the story last moved on (`ds:0x2D95`-`ds:0x2D99`),
-    /// and today's, as days since the epoch.
+    /// and today's, as days since the epoch. A host that stays up has to keep
+    /// `date` current, or midnight never comes.
     story_date: Option<u32>,
     pub date: u32,
     /// Whether the queue that just ended ran itself out rather than being
@@ -781,8 +774,7 @@ pub struct Director {
     /// Everything the settings file decides. `Director::configure` applies
     /// it; nothing in here reads the environment on its own.
     pub settings: crate::settings::Settings,
-    /// The wall clock as HHMM, when the host knows it better than this
-    /// process does -- `johnny.scr` reads the local time, the tools do not.
+    /// The wall clock as HHMM, when the host sets it. `None` asks the system.
     pub hhmm: Option<u16>,
     /// `JC_CHECK=1`: hold every pass's repaint to its invariant. A diagnostic
     /// for the tools; see `check_repaint`.
@@ -803,7 +795,7 @@ impl Director {
             phase: 0,
             day: 1,
             holiday: None,
-            faithful_router: false,
+            faithful_router: std::env::var_os("JC_FAITHFUL").is_some(),
             stage,
             activity: Activity::Intro { until: INTRO_TICKS },
             programs: HashMap::new(),
@@ -872,8 +864,8 @@ impl Director {
         self.settings = s;
     }
 
-    /// The story state to write back when the screensaver stops.
-    pub fn story_snapshot(&self) -> (u8, u8, (u16, u8, u8)) {
+    /// The story as it stands, for the settings file. See `StoryKeeper`.
+    pub fn story_snapshot(&self) -> crate::settings::Story {
         (
             self.story_offered,
             self.day,

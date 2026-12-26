@@ -28,7 +28,7 @@ jobs:
       - name: clippy
         run: cargo clippy --release --manifest-path johnny/Cargo.toml --all-targets -- -D warnings
       - name: check for Windows
-        run: cargo check --release --manifest-path johnny/Cargo.toml --target x86_64-pc-windows-msvc
+        run: cargo clippy --release --manifest-path johnny/Cargo.toml --target x86_64-pc-windows-msvc -- -D warnings
 
   mac:
     runs-on: macos-latest

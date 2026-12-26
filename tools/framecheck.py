@@ -31,6 +31,7 @@ import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dgds
+import original
 import scenes as scene_table
 
 PLAY = './johnny/target/release/jcplay'
@@ -94,7 +95,7 @@ def scene_frames():
     it the seven standing sequences all read as stuck.
     """
     out = {}
-    raw = open('original/RESOURCE.001', 'rb').read()
+    raw = original.read('RESOURCE.001')
     for name, body, _ in dgds.read_archive(raw):
         if not name.endswith('.TTM'):
             continue

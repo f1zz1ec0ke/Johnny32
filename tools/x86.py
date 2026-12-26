@@ -26,6 +26,7 @@ itself instead of quietly computing the wrong answer.
 import struct
 
 import ne_info
+import original
 
 
 class Unsupported(Exception):
@@ -947,7 +948,7 @@ def selftest():
 
         python3 tools/x86.py --selftest
     """
-    m = Machine('original/scrantic.exe')
+    m = Machine(original.path('scrantic.exe'))
     code, data = 30, 31
     prog = bytes([
         0xFC,                    # cld

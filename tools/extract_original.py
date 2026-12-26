@@ -96,24 +96,28 @@ def main():
     ap.add_argument('-o', '--outdir', default='original')
     args = ap.parse_args()
 
+    if not os.path.isfile(args.installer):
+        raise SystemExit('no installer at %s -- run this from the top of the '
+                         'repository' % args.installer)
     need('7z')
     need('upx')
-    os.makedirs(args.outdir, exist_ok=True)
 
     with tempfile.TemporaryDirectory() as tmp:
-        subprocess.run(['7z', 'x', '-y', '-o' + tmp, args.installer],
-                       check=True, stdout=subprocess.DEVNULL)
+        if subprocess.run(['7z', 'x', '-y', '-o' + tmp, args.installer],
+                          stdout=subprocess.DEVNULL).returncode:
+            raise SystemExit('7z could not unpack %s' % args.installer)
         scr = os.path.join(tmp, 'Screen Antics.scr')
         if not os.path.exists(scr):
             raise SystemExit('no "Screen Antics.scr" inside %s' % args.installer)
-        subprocess.run(['upx', '-d', '-q', scr], check=True,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if subprocess.run(['upx', '-d', '-q', scr], stdout=subprocess.DEVNULL).returncode:
+            raise SystemExit('upx could not unpack Screen Antics.scr')
         blobs = extract_rcdata(scr)
 
     missing = set(RESOURCES) - set(blobs)
     if missing:
         raise SystemExit('missing resources: %s' % ', '.join(sorted(missing)))
 
+    os.makedirs(args.outdir, exist_ok=True)
     for res, filename in RESOURCES.items():
         path = os.path.join(args.outdir, filename)
         with open(path, 'wb') as fh:

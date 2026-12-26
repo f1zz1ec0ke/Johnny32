@@ -5,32 +5,19 @@
 //! Arguments: the record name, an optional scene number, an optional frame
 //! count. Reads `original/RESOURCE.001` unless `JC_DATA` says otherwise.
 
-use johnny::{dgds::Archive, png, ttm};
+use johnny::{png, settings::Settings, tool, ttm};
 use std::process::ExitCode;
 use std::rc::Rc;
 
-fn main() -> ExitCode {
-    let mut args = std::env::args().skip(1);
-    let record = args.next().unwrap_or_else(|| "MJRAFT.TTM".into());
-    let scene: Option<u16> = args.next().and_then(|s| s.parse().ok());
-    let frames: usize = args.next().and_then(|s| s.parse().ok()).unwrap_or(8);
+const USAGE: &str = "usage: jcrender [record.TTM] [scene] [frames]";
 
-    let dir = std::env::var("JC_DATA").unwrap_or_else(|_| "original".into());
-    let data = match std::fs::read(format!("{dir}/RESOURCE.001")) {
-        Ok(d) => d,
-        Err(e) => {
-            eprintln!("{dir}/RESOURCE.001: {e}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let map = std::fs::read(format!("{dir}/RESOURCE.MAP")).ok();
-    let archive = match Archive::load(&data, map.as_deref()) {
-        Ok(a) => a,
-        Err(e) => {
-            eprintln!("archive: {e}");
-            return ExitCode::FAILURE;
-        }
-    };
+fn main() -> ExitCode {
+    tool::help(USAGE);
+    let mut args = std::env::args().skip(1);
+    let record = args.next().unwrap_or_else(|| "MJRAFT.TTM".into()).to_ascii_uppercase();
+    let scene: Option<u16> = args.next().map(|a| tool::number(Some(a), 0, USAGE));
+    let count: usize = tool::number(args.next(), 8, USAGE);
+    let archive = tool::original(&Settings::default()).archive;
 
     let Some(program) = ttm::Program::load(&archive, &record) else {
         eprintln!("no TTM record {record}");
@@ -48,14 +35,9 @@ fn main() -> ExitCode {
         }
     }
 
-    let out = std::path::Path::new("frames");
-    if let Err(e) = std::fs::create_dir_all(out) {
-        eprintln!("frames/: {e}");
-        return ExitCode::FAILURE;
-    }
-
     let stem = record.split('.').next().unwrap_or("scene").to_string();
-    for i in 0..frames {
+    let out = tool::frames(&stem);
+    for i in 0..count {
         match inst.run_frame(&mut stage, &archive) {
             ttm::Step::Finished => {
                 println!("finished after {i} frames");

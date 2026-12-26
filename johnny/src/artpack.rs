@@ -13,7 +13,7 @@
 //!   JOHNWALK.BMP/001.png   art/OCEAN00.SCR.png
 //! ```
 //!
-//! `tools/export_assets.py` already writes the originals out in exactly that
+//! `tools/export_assets.py --art` writes the originals out in exactly that
 //! shape, so redrawing one is a matter of opening it and painting over it.
 //! Anything not replaced falls back to the archive, which means a pack can be
 //! delivered a frame at a time and each one lands the moment it exists.
@@ -55,6 +55,9 @@ impl ArtPack {
             let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
+            if name.starts_with('.') {
+                continue;
+            }
             if path.is_dir() {
                 let record = name.to_ascii_uppercase();
                 let Ok(inner) = std::fs::read_dir(&path) else {
@@ -65,6 +68,10 @@ impl ArtPack {
                     let Some(stem) = p.file_stem().and_then(|n| n.to_str()) else {
                         continue;
                     };
+                    // What a Mac leaves beside a file on somebody else's disk.
+                    if stem.starts_with('.') {
+                        continue;
+                    }
                     // Case-insensitively, the way the top-level arm below
                     // does it: an artist saving `000.PNG` out of a paint
                     // program should not find it silently ignored in one
@@ -77,6 +84,8 @@ impl ArtPack {
                         continue;
                     }
                     let Ok(index) = stem.parse::<usize>() else {
+                        let why = "not a frame number, like 007.png";
+                        pack.rejected.push(format!("{}: {why}", p.display()));
                         continue;
                     };
                     pack.take(&record, index, &p);
@@ -127,6 +136,11 @@ impl ArtPack {
 
     pub fn is_empty(&self) -> bool {
         self.frames.is_empty()
+    }
+
+    /// The names of everything it has something for.
+    pub fn records(&self) -> impl Iterator<Item = &str> {
+        self.frames.keys().map(String::as_str)
     }
 
     pub fn root(&self) -> &Path {

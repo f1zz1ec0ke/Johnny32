@@ -21,6 +21,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dgds
+import original
 
 LOAD_BITMAP = 0xF02F
 SELECT_SLOT = 0x1051
@@ -64,7 +65,7 @@ def main():
     ap.add_argument('-n', '--top', type=int, default=25)
     args = ap.parse_args()
 
-    data = open(os.path.join(args.datadir, 'RESOURCE.001'), 'rb').read()
+    data = original.read('RESOURCE.001', args.datadir)
     records = [(n, b) for n, b, _ in dgds.read_archive(data)]
     bodies = dict(records)
 

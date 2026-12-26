@@ -13,11 +13,12 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dgds
+import original
 import scheduler
 
 datadir = sys.argv[1] if len(sys.argv) > 1 else 'original'
-data = open(os.path.join(datadir, 'RESOURCE.001'), 'rb').read()
-mapdata = open(os.path.join(datadir, 'RESOURCE.MAP'), 'rb').read()
+data = original.read('RESOURCE.001', datadir)
+mapdata = original.read('RESOURCE.MAP', datadir)
 
 records = dgds.read_archive(data)
 consumed = sum(17 + len(body) for _, body, _ in records)
@@ -100,8 +101,8 @@ for name, body, _ in records:
 # The scheduler tables live in the executable, not the archive, so only check
 # them when scrantic.exe has been extracted alongside the data.
 sched_note = 'skipped (no scrantic.exe)'
-exe = os.path.join(datadir, 'scrantic.exe')
-if os.path.exists(exe):
+exe = original.find('scrantic.exe', datadir)
+if exe:
     seg = scheduler.data_segment(exe)
     files = scheduler.ads_files(seg)
     rows = scheduler.scenes(seg)
@@ -543,15 +544,17 @@ census_note = ('%d TTM and %d ADS opcodes, matching what the port declares'
 
 def _generated_tables():
     import subprocess
-    out = subprocess.run([sys.executable, 'tools/gen_tables.py'],
+    out = subprocess.run([sys.executable, 'tools/gen_tables.py', exe],
                          capture_output=True, text=True)
     if out.returncode != 0:
         return None, out.stderr.strip().splitlines()[-1:] or ['gen_tables.py failed']
     return out.stdout, None
 
 
-_fresh, _why = _generated_tables()
-if _fresh is None:
+_fresh, _why = _generated_tables() if exe else (None, None)
+if not exe:
+    tables_note = 'skipped (no scrantic.exe)'
+elif _fresh is None:
     failures.append('tables: could not regenerate (%s)' % '; '.join(_why))
     tables_note = 'not checked'
 else:

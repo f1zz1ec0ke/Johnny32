@@ -434,7 +434,10 @@ def main():
             # been run now: `tools/deep.sh` runs the sources one piece at a
             # time and gates the union here at the end.
             import glob
-            loads += sorted(glob.glob(a.split('=', 1)[1]))
+            found = sorted(glob.glob(a.split('=', 1)[1]))
+            if not found:
+                sys.exit('nothing matches %s' % a)
+            loads += found
     wanted = [a for a in args if not a.startswith('-')]
     if not wanted and not loads:
         wanted = SOURCES
@@ -469,7 +472,7 @@ def main():
         print('%s:' % which)
         report(got, ads, frames, scenes)
         merge(total, got)
-    if len(wanted) + len(loads) > 1:
+    if loads or len(wanted) > 1:
         print('\nall of them together:')
         worst = report(total, ads, frames, scenes)
     else:

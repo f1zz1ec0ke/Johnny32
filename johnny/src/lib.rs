@@ -9,14 +9,17 @@
 
 pub mod artpack;
 pub mod ads;
+pub mod clock;
 pub mod dgds;
 pub mod director;
+pub mod original;
 pub mod png;
 pub mod render;
 pub mod scenery;
 pub mod settings;
 pub mod sound;
 pub mod tables;
+pub mod tool;
 pub mod ttm;
 
 #[cfg(test)]

@@ -183,24 +183,6 @@ mod win {
         ) -> i32;
     }
 
-    #[repr(C)]
-    #[derive(Default)]
-    pub struct SYSTEMTIME {
-        pub year: u16,
-        pub month: u16,
-        pub day_of_week: u16,
-        pub day: u16,
-        pub hour: u16,
-        pub minute: u16,
-        pub second: u16,
-        pub milliseconds: u16,
-    }
-
-    #[link(name = "kernel32")]
-    extern "system" {
-        pub fn GetLocalTime(time: *mut SYSTEMTIME);
-    }
-
     /// `SND_ASYNC | SND_NODEFAULT | SND_MEMORY`, which is the 7 the original
     /// passes at `seg5:0x00F7`.
     pub const SND_FLAGS: u32 = 0x0001 | 0x0002 | 0x0004;
@@ -238,7 +220,7 @@ mod win {
     #[link(name = "kernel32")]
     extern "system" {
         pub fn GetModuleHandleW(name: *const u16) -> HINSTANCE;
-        pub fn GetTickCount() -> u32;
+        pub fn GetTickCount64() -> u64;
         pub fn Sleep(ms: u32);
     }
 
@@ -249,7 +231,11 @@ mod win {
 
 #[cfg(windows)]
 fn windows_main() {
-    use johnny::{dgds::Archive, director::Director};
+    use johnny::clock::{Local, Pace};
+    use johnny::settings::{Settings, StoryKeeper};
+    use std::path::Path;
+    use johnny::director::Director;
+    use johnny::original::{folder, Original};
     use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
     use win::*;
 
@@ -375,15 +361,25 @@ fn windows_main() {
         Mode::Saver
     };
 
+    let say = |text: &str| unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            wide(text).as_ptr(),
+            wide("Johnny Castaway").as_ptr(),
+            MB_OK | MB_ICONINFORMATION,
+        );
+    };
+
+    let config = Settings::path();
     if mode == Mode::Config {
-        let text = wide(
+        say(&format!(
             "Johnny Castaway\r\n\r\n\
              A native reimplementation of the 1992 Dynamix screensaver, built \
              from a disassembly of the original.\r\n\r\n\
              Place RESOURCE.001 and RESOURCE.MAP from your own copy of the \
              original beside this screensaver, or set JC_DATA to the folder \
              holding them.\r\n\r\n\
-             Settings live in johnny.ini beside this screensaver, in the \
+             Settings live in {}, in the \
              same [ScreenSaver.ScreenAntics] section and under the same key \
              names the original used in SCRANTIC.INI. StartTime is when \
              Johnny's day begins as HHMM (default 0900) -- his day is eight \
@@ -391,18 +387,10 @@ fn windows_main() {
              five. Speed is a percentage of the rate the data was authored \
              at (default 100). Sounds, Clouds and Waves turn those off.\r\n\r\n\
              Introduction and NumDays are not settings: they are how far \
-             Johnny's eleven-day story has got, written back when the \
-             screensaver stops so it carries on where it left off.",
-        );
-        let caption = wide("Johnny Castaway");
-        unsafe {
-            MessageBoxW(
-                std::ptr::null_mut(),
-                text.as_ptr(),
-                caption.as_ptr(),
-                MB_OK | MB_ICONINFORMATION,
-            );
-        }
+             Johnny's eleven-day story has got, written back as it moves so \
+             it carries on where it left off.",
+            config.display()
+        ));
         return;
     }
 
@@ -411,64 +399,27 @@ fn windows_main() {
     // a .scr from System32 with a working directory of its own choosing, so
     // "put the data files next to it" only means anything if we resolve
     // against the binary's own path.
-    let config = johnny::settings::Settings::path();
-    let settings = johnny::settings::Settings::load(&config).with_env();
-    let dir = if settings.source_dir.is_empty() {
-        std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(|d| d.to_string_lossy().into_owned()))
-            .unwrap_or_else(|| ".".into())
-    } else {
-        settings.source_dir.clone()
-    };
-    let data = match std::fs::read(format!("{dir}/RESOURCE.001")) {
-        Ok(d) => d,
+    let settings = Settings::load(&config).with_env();
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+        .unwrap_or_else(|| ".".into());
+    let original = match Original::open(&folder(&settings, &beside)) {
+        Ok(o) => o,
         Err(e) => {
-            let text = wide(&format!(
-                "Could not open RESOURCE.001 in {dir}\r\n\r\n{e}\r\n\r\n\
+            say(&format!(
+                "{e}\r\n\r\n\
                  Copy RESOURCE.001 and RESOURCE.MAP from your own copy of \
                  Johnny Castaway next to this screensaver, or set JC_DATA."
             ));
-            let caption = wide("Johnny Castaway");
-            unsafe {
-                MessageBoxW(
-                    std::ptr::null_mut(),
-                    text.as_ptr(),
-                    caption.as_ptr(),
-                    MB_OK | MB_ICONINFORMATION,
-                );
-            }
             return;
         }
     };
-    let map = std::fs::read(format!("{dir}/RESOURCE.MAP")).ok();
-    let Ok(mut archive) = Archive::load(&data, map.as_deref()) else {
-        return;
-    };
-
-    // The sound effects are Windows resources inside the original's own
-    // executable, not in the archive. Its absence is not fatal -- a silent
-    // island is better than no island.
-    //
     // `seg5:0x000F` checks the `Sounds` setting before the loader runs at
-    // all, so off means the WAVs are never even looked for.
-    // Artwork with colours of its own, if there is any. `art/` beside the
-    // screensaver; anything it does not replace comes out of the archive.
-    let pack = std::rc::Rc::new(johnny::artpack::ArtPack::load(std::path::Path::new(
-        &format!("{dir}/art"),
-    )));
-    if !pack.is_empty() {
-        archive.with_art(std::rc::Rc::clone(&pack));
-    }
-
-    let sounds = settings
-        .sounds
-        .then(|| {
-            ["SCRANTIC.EXE", "scrantic.exe", "SCRANTIC.SCR", "scrantic.scr"]
-                .iter()
-                .find_map(|name| std::fs::read(format!("{dir}/{name}")).ok())
-                .and_then(|exe| johnny::sound::Sounds::from_exe(&exe))
-        })
+    // all, so off means the WAVs are never even looked for. The preview pane
+    // is silent too: nobody picking a screensaver asked to hear it.
+    let sounds = (settings.sounds && mode == Mode::Saver)
+        .then(|| original.sounds())
         .flatten();
 
     // ---- window ----------------------------------------------------------
@@ -598,9 +549,14 @@ fn windows_main() {
         }
 
         // ---- engine ------------------------------------------------------
-        let seed = GetTickCount() as u64;
-        let mut director = Director::new(seed);
-        director.configure(settings.clone());
+        let mut director = Director::new(GetTickCount64());
+        let mut pace = Pace::new(settings.speed);
+        director.configure(settings);
+        // An eleven-day story is only eleven days long if it survives the
+        // screen coming back on. Not the preview's: it is not being watched.
+        let mut keeper = (!preview).then(|| {
+            StoryKeeper::new(config, Settings::own_path(), director.story_snapshot())
+        });
         let info = BITMAPINFO256 {
             header: BITMAPINFOHEADER {
                 biSize: core::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -625,13 +581,6 @@ fn windows_main() {
             colors: [0; 256],
         };
 
-        // The engine's two clocks, on the one wall clock: a dispatcher pass
-        // every `PASS_MS`, and the software clock fires once per
-        // `MS_PER_TICK`, caught up on at each pass. `Speed` scales both.
-        let speed = settings.speed.clamp(10, 400) as u64;
-        let started = GetTickCount();
-        let mut last_pass: u64 = 0;
-        let mut fired: u64 = 0;
         let mut msg: MSG = core::mem::zeroed();
 
         while !QUIT.load(Ordering::Relaxed) {
@@ -650,25 +599,23 @@ fn windows_main() {
                 }
             }
 
-            // One pass when the last was a pass ago. Windows coalesces the
-            // timer messages the original ran on, so a late pass does not
-            // owe another; the software clock does catch up, bounded so a
-            // hitch cannot make it sprint.
-            let elapsed = GetTickCount().wrapping_sub(started) as u64 * speed / 100;
-            if elapsed - last_pass < johnny::director::PASS_MS as u64 {
+            // The engine's two clocks, on the one wall clock: a dispatcher
+            // pass every `PASS_MS`, and the software clock caught up on.
+            let Some(fires) = pace.due(GetTickCount64()) else {
                 Sleep(1);
                 continue;
+            };
+            // The user's time and date, and asked every pass: a screensaver
+            // is often still up at midnight, when the story moves on.
+            let local = Local::now();
+            director.hhmm = Some(local.hhmm());
+            director.date = local.days();
+            let drew = director.pass(&original.archive, fires);
+            // The log is for the tools, and would only grow.
+            director.log.clear();
+            if let Some(keeper) = &mut keeper {
+                keeper.keep(director.story_snapshot());
             }
-            last_pass = elapsed;
-            let due = elapsed / johnny::director::MS_PER_TICK as u64;
-            let fires = (due - fired).min(16) as u32;
-            fired = due;
-            // The time of day is the user's, not UTC's: the phase is half
-            // hours since a dawn they set, so it has to be the local clock.
-            let mut wall = SYSTEMTIME::default();
-            GetLocalTime(&mut wall);
-            director.hhmm = Some(wall.hour * 100 + wall.minute);
-            let drew = director.pass(&archive, fires);
             // `seg5:0x00BA`, with the flags it passes: asynchronous, from
             // memory, and no fallback beep for an id that has no resource.
             // `sndPlaySound` stops whatever is playing, so the island makes
@@ -738,18 +685,6 @@ fn windows_main() {
         // `SND_MEMORY` means Windows is still reading them.
         sndPlaySoundW(std::ptr::null(), 0);
 
-        // Write the story back. `seg2:0x0DFF` onwards does the same eleven
-        // `WritePrivateProfileString` calls when Screen Antics shuts down --
-        // an eleven-day story is only eleven days long if it survives the
-        // screen coming back on.
-        if !preview {
-            let (offered, reached, date) = director.story_snapshot();
-            let mut out = settings.clone();
-            out.story_offered = offered;
-            out.story_reached = reached;
-            out.story_date = date;
-            let _ = out.save(&config);
-        }
         if !preview {
             ShowCursor(1);
         }

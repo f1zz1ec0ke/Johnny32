@@ -13,16 +13,6 @@ enum { JC_WIDTH = 640, JC_HEIGHT = 480 };
 
 typedef struct JCSaver JCSaver;
 
-/// The user's date and time, not UTC's: the holidays and the time of day both
-/// hang off it.
-typedef struct {
-    int32_t year;
-    uint32_t month;  // 1..12
-    uint32_t day;    // 1..31
-    uint32_t hour;   // 0..23
-    uint32_t minute; // 0..59
-} JCLocalTime;
-
 /// The settings a person changes. The rest of johnny.ini is the story's.
 typedef struct {
     bool sounds;
@@ -46,7 +36,7 @@ double jc_interval(const JCSaver *saver);
 
 /// Run a pass if one is due at `now_ms`, which can count from anywhere but
 /// must not go backwards. True if the picture changed.
-bool jc_step(JCSaver *saver, uint64_t now_ms, JCLocalTime local);
+bool jc_step(JCSaver *saver, uint64_t now_ms);
 
 /// JC_WIDTH * JC_HEIGHT pixels, 0x00RRGGBB, top row first; NULL if there is
 /// no engine. Good until the next call to `jc_step` or `jc_close`.

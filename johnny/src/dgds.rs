@@ -17,6 +17,7 @@ pub enum Error {
     BadCompression(u8),
     ShortDecode { expected: usize, got: usize },
     Missing(&'static str),
+    MapMismatch,
 }
 
 impl std::fmt::Display for Error {
@@ -28,6 +29,7 @@ impl std::fmt::Display for Error {
                 write!(f, "decoded {got} bytes, expected {expected}")
             }
             Error::Missing(what) => write!(f, "missing {what}"),
+            Error::MapMismatch => write!(f, "RESOURCE.MAP belongs to a different RESOURCE.001"),
         }
     }
 }
@@ -57,7 +59,8 @@ pub struct Record<'a> {
     pub offset: usize,
 }
 
-/// Walk the archive. The records are laid end to end and consume it exactly.
+/// Walk the archive. The records are laid end to end and consume it exactly,
+/// so one that does not is not a whole copy.
 pub fn read_archive(data: &[u8]) -> Result<Vec<Record<'_>>> {
     let mut out = Vec::new();
     let mut off = 0usize;
@@ -67,7 +70,7 @@ pub fn read_archive(data: &[u8]) -> Result<Vec<Record<'_>>> {
         let name = String::from_utf8_lossy(&raw[..end]).into_owned();
         let size = u32_at(data, off + 13)? as usize;
         if name.is_empty() || off + 17 + size > data.len() {
-            break;
+            return Err(Error::Truncated("archive"));
         }
         out.push(Record {
             name,
@@ -75,6 +78,9 @@ pub fn read_archive(data: &[u8]) -> Result<Vec<Record<'_>>> {
             offset: off,
         });
         off += 17 + size;
+    }
+    if out.is_empty() || off != data.len() {
+        return Err(Error::Truncated("archive"));
     }
     Ok(out)
 }
@@ -180,6 +186,10 @@ pub fn is_compressed(record_name: &str, tag: &[u8; 4]) -> bool {
 
 // ------------------------------------------------------------- decompression
 
+/// How much to set aside before decoding. The size comes out of the file, and
+/// a damaged one can ask for gigabytes; nothing real is a quarter of this.
+const ROOM: usize = 1 << 20;
+
 /// LZW, ported from `SCRANTIC.EXE` seg6:0x0D63 / 0x0FC1.
 ///
 /// Unix-`compress` lineage: LSB-first codes of 9 to 12 bits, 256 is CLEAR, the
@@ -200,7 +210,7 @@ pub fn lzw_decompress(data: &[u8], usize_hint: usize) -> Vec<u8> {
     }
     let mut next_code: usize = 257;
 
-    let mut out = Vec::with_capacity(usize_hint);
+    let mut out = Vec::with_capacity(usize_hint.min(ROOM));
     let mut stack: Vec<u8> = Vec::with_capacity(64);
 
     let Some(first) = r.next_code(next_code) else {
@@ -235,6 +245,11 @@ pub fn lzw_decompress(data: &[u8], usize_hint: usize) -> Vec<u8> {
         while code >= 256 {
             stack.push(suffix[code]);
             code = prefix[code] as usize;
+            // No string is longer than the table, so this one goes round in a
+            // circle: the stream is damaged. Stop, and come up short.
+            if stack.len() > prefix.len() {
+                return out;
+            }
         }
         fin = suffix[code] as usize;
         stack.push(fin as u8);
@@ -329,7 +344,7 @@ impl<'a> LzwReader<'a> {
 /// means copy the next `n` bytes verbatim. The inverted reading is the natural
 /// guess, and it decodes short streams almost correctly.
 pub fn rle_decompress(data: &[u8], usize_hint: usize) -> Vec<u8> {
-    let mut out = Vec::with_capacity(usize_hint);
+    let mut out = Vec::with_capacity(usize_hint.min(ROOM));
     let mut p = 0usize;
     while p < data.len() && out.len() < usize_hint {
         let n = data[p];
@@ -419,7 +434,7 @@ pub fn read_bitmap(body: &[u8]) -> Result<Vec<Frame>> {
     let mut off = 0usize;
     for (w, h) in sizes {
         let len = (w as usize).div_ceil(2) * h as usize;
-        let slice = raw.get(off..off + len).unwrap_or(&[]);
+        let slice = raw.get(off..off + len).ok_or(Error::Truncated("frame"))?;
         out.push(Frame {
             width: w,
             height: h,
@@ -438,6 +453,9 @@ pub fn read_screen(body: &[u8]) -> Result<Frame> {
     let w = u16_at(dim.payload, 0)?;
     let h = u16_at(dim.payload, 2)?;
     let raw = decompress(bin.payload)?;
+    if raw.len() < (w as usize).div_ceil(2) * h as usize {
+        return Err(Error::Truncated("screen"));
+    }
     Ok(Frame {
         width: w,
         height: h,
@@ -465,7 +483,9 @@ pub fn read_palette(body: &[u8]) -> Result<[[u8; 3]; 256]> {
 
 // --------------------------------------------------------------------- entry
 
-/// Everything the engine needs out of one copy of the original data.
+/// Everything the engine needs out of one copy of the original data. The
+/// default is empty, which is only of use to a test.
+#[derive(Default)]
 pub struct Archive {
     records: HashMap<String, Vec<u8>>,
     order: Vec<String>,
@@ -504,12 +524,10 @@ impl Archive {
         let records = read_archive(resource)?;
         if let Some(map) = map {
             let (_, entries) = read_map(map)?;
-            if entries.len() == records.len() {
-                for (rec, (_, off)) in records.iter().zip(entries.iter()) {
-                    if rec.offset != *off as usize {
-                        return Err(Error::Truncated("archive/map offset mismatch"));
-                    }
-                }
+            let agrees = entries.len() == records.len()
+                && records.iter().zip(&entries).all(|(r, (_, off))| r.offset == *off as usize);
+            if !agrees {
+                return Err(Error::MapMismatch);
             }
         }
         let mut order = Vec::with_capacity(records.len());

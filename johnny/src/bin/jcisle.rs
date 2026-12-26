@@ -26,7 +26,8 @@ use johnny::dgds::{Archive, Frame};
 use johnny::render::TRANSPARENT;
 use johnny::director;
 use johnny::scenery::{Scenery, ISLAND, ORIGIN, SURF};
-use johnny::{png, scenery};
+use johnny::settings::Settings;
+use johnny::{png, scenery, tool};
 use std::process::ExitCode;
 
 /// What each piece has to score against the reference before this complains.
@@ -67,16 +68,7 @@ const SURF_FLOOR: f64 = 0.60;
 const UNCHECKED_SURF: usize = 9;
 
 fn main() -> ExitCode {
-    let dir = std::env::var("JC_DATA").unwrap_or_else(|_| "original".into());
-    let Ok(data) = std::fs::read(format!("{dir}/RESOURCE.001")) else {
-        eprintln!("no {dir}/RESOURCE.001");
-        return ExitCode::FAILURE;
-    };
-    let map = std::fs::read(format!("{dir}/RESOURCE.MAP")).ok();
-    let Ok(archive) = Archive::load(&data, map.as_deref()) else {
-        eprintln!("archive");
-        return ExitCode::FAILURE;
-    };
+    let archive = tool::original(&Settings::default()).archive;
     let Some(reference) = archive.screen("ISLETEMP.SCR") else {
         eprintln!("no ISLETEMP.SCR");
         return ExitCode::FAILURE;

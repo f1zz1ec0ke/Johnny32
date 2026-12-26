@@ -8,9 +8,8 @@ set of scenes and a different backdrop:
 
 * **every story day.** The raft gets built over eleven of them, and the last
   one sails away in it. `JC_DAY=n` starts there.
-* **every holiday.** Seven decorations, each keyed to a date, each drawn by a
-  scene the scheduler will not otherwise offer. `JC_DATE=YYYY-MM-DD` pins the
-  calendar.
+* **every holiday.** Four decorations, each keyed to a few days of the year.
+  `JC_DATE=YYYY-MM-DD` pins the calendar.
 * **both halves of the clock.** Phase 12 onward is night, which is a different
   sea (`NIGHT.SCR`) and a different set of scenes. `JC_HHMM=hhmm` pins it.
 
@@ -26,8 +25,8 @@ import sys
 ISLAND = './johnny/target/release/jcisland'
 
 DAYS = range(1, 12)
-HOLIDAYS = ['1992-01-01', '1992-02-14', '1992-03-17', '1992-07-04',
-            '1992-10-31', '1992-11-26', '1992-12-25']
+HOLIDAYS = ['1992-01-01', '1992-03-17', '1992-10-31', '1992-12-25',
+            '1992-12-30']
 CLOCK = ['0800', '0900', '1100', '1300', '1500', '1600', '1630']
 
 

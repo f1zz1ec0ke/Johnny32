@@ -3,74 +3,46 @@
 //!
 //!     cargo run --release --bin jcisland -- 300
 //!
-//! Arguments: a tick count, an optional RNG seed.
+//! Arguments: how many passes to run, eighteen to the second, and an optional
+//! RNG seed.
 //!
 //! Settings come from `johnny.ini` (or `JC_CONFIG`), the same file the
 //! screensaver reads. The rest are switches this tool needs and the
 //! screensaver has no use for: `JC_NOWRITE=1` skips the PNG output,
 //! `JC_FAITHFUL=1` restores the 1992 walk-router bug, `JC_HHMM=hhmm` pins the
-//! wall clock instead of stepping a phase per queue, `JC_FROM`/`JC_TO` bound
-//! which ticks get written, and `JC_DATE=YYYY-MM-DD` pins the calendar so a
+//! wall clock instead of stepping a phase per queue (and `StartTime` or
+//! `JC_DAWN` then says when the day begins), `JC_FROM`/`JC_TO` bound
+//! which ticks of the 16ms clock get written, and `JC_DATE=YYYY-MM-DD` pins the calendar so a
 //! holiday decoration can be seen without waiting for October.
 
-use johnny::{dgds::Archive, director::Director, png};
+use johnny::{director::Director, png, settings::Settings, tool};
 use std::process::ExitCode;
 
+const USAGE: &str = "usage: jcisland [passes] [seed]";
+
 fn main() -> ExitCode {
+    tool::help(USAGE);
     let mut args = std::env::args().skip(1);
-    let passes: u32 = args.next().and_then(|s| s.parse().ok()).unwrap_or(300);
-    let seed: u64 = args.next().and_then(|s| s.parse().ok()).unwrap_or(0x15_1A2D);
+    let passes: u32 = tool::number(args.next(), 300, USAGE);
+    let seed: u64 = tool::number(args.next(), 0x15_1A2D, USAGE);
 
-    let settings = johnny::settings::Settings::load(&johnny::settings::Settings::path())
-        .with_env();
-    let dir = if settings.source_dir.is_empty() {
-        "original".to_string()
-    } else {
-        settings.source_dir.clone()
-    };
-    let data = match std::fs::read(format!("{dir}/RESOURCE.001")) {
-        Ok(d) => d,
-        Err(e) => {
-            eprintln!("{dir}/RESOURCE.001: {e}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let map = std::fs::read(format!("{dir}/RESOURCE.MAP")).ok();
-    let mut archive = match Archive::load(&data, map.as_deref()) {
-        Ok(a) => a,
-        Err(e) => {
-            eprintln!("archive: {e}");
-            return ExitCode::FAILURE;
-        }
-    };
+    let settings = Settings::load(&Settings::path()).with_env();
+    let original = tool::original(&settings);
+    let (archive, pack) = (&original.archive, &original.art);
 
-    let write_frames = std::env::var("JC_NOWRITE").is_err();
     // Write only part of a long run: `JC_FROM`/`JC_TO` are tick numbers.
-    let from: u32 = std::env::var("JC_FROM").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
-    let to: u32 = std::env::var("JC_TO").ok().and_then(|v| v.parse().ok()).unwrap_or(u32::MAX);
-    let out = std::path::Path::new("frames");
-    if write_frames {
-        if let Err(e) = std::fs::create_dir_all(out) {
-            eprintln!("frames/: {e}");
-            return ExitCode::FAILURE;
-        }
-    }
-
-    // Artwork with colours of its own, if a pack is there. `JC_ART` points
-    // somewhere else; `art/` beside the data is the default.
-    let art = std::env::var("JC_ART").unwrap_or_else(|_| format!("{dir}/art"));
-    let pack = std::rc::Rc::new(johnny::artpack::ArtPack::load(std::path::Path::new(&art)));
+    let from: u32 = tool::number(std::env::var("JC_FROM").ok(), 0, "JC_FROM is a tick");
+    let to: u32 = tool::number(std::env::var("JC_TO").ok(), u32::MAX, "JC_TO is a tick");
+    let out = std::env::var_os("JC_NOWRITE").is_none().then(|| tool::frames("island"));
     if !pack.is_empty() {
-        println!("art: {} frames from {}", pack.loaded, art);
+        println!("art: {} frames from {}", pack.loaded, pack.root().display());
         for line in pack.rejected.iter().take(10) {
             println!("  rejected {line}");
         }
-        archive.with_art(std::rc::Rc::clone(&pack));
     }
 
     let mut d = Director::new(seed);
     d.configure(settings.clone());
-    d.faithful_router = std::env::var("JC_FAITHFUL").is_ok();
     // `JC_DAY` starts on a given story day, to see the island as it is by
     // then -- mostly, to watch the raft get built. It has to be read here
     // rather than inferred from the settings: a real settings file sets the
@@ -83,34 +55,36 @@ fn main() -> ExitCode {
     // decoration without waiting for October.
     if let Ok(date) = std::env::var("JC_DATE") {
         let parts: Vec<i64> = date.split('-').filter_map(|p| p.parse().ok()).collect();
-        if let [y, m, dd] = parts[..] {
-            d.date = johnny::director::days_from_civil(y, m as u32, dd as u32);
-            d.story_date_reset();
-        }
+        let [y @ 1970..=9999, m @ 1..=12, dd @ 1..=31] = parts[..] else {
+            tool::stop(&format!("JC_DATE={date} is not a date like 1992-12-25"));
+        };
+        d.date = johnny::director::days_from_civil(y, m as u32, dd as u32);
+        d.story_date_reset();
     }
     // The shipped clock is the wall clock: half hours since the dawn the user
     // set. A test run is minutes long, so step the phase per queue instead and
     // let a long one walk through a whole day.
-    d.clock = match std::env::var("JC_HHMM").ok().and_then(|v| v.parse().ok()) {
-        Some(hhmm) => {
+    d.clock = match std::env::var("JC_HHMM") {
+        Ok(text) => {
+            let hhmm = text.parse().ok().filter(|t: &u16| t / 100 < 24 && t % 100 < 60);
+            let Some(hhmm) = hhmm else {
+                tool::stop(&format!("JC_HHMM={text} is not a time like 1430"));
+            };
             d.hhmm = Some(hhmm);
             johnny::director::Clock::Wall {
-                dawn: johnny::director::DEFAULT_DAWN,
+                dawn: settings.start_time,
             }
         }
-        None => johnny::director::Clock::PerQueue,
+        Err(_) => johnny::director::Clock::PerQueue,
     };
-    // The sound effects live in the original's executable, not the archive.
-    let sounds = ["SCRANTIC.EXE", "scrantic.exe"]
-        .iter()
-        .find_map(|name| std::fs::read(format!("{dir}/{name}")).ok())
-        .and_then(|exe| johnny::sound::Sounds::from_exe(&exe));
+    let sounds = original.sounds();
     match sounds.as_ref() {
         Some(s) => println!("sounds: {} of {} found", s.count(), johnny::sound::LAST),
-        None => println!("sounds: no SCRANTIC.EXE in {dir}"),
+        None => println!("sounds: no SCRANTIC.EXE in {}", original.dir.display()),
     }
     let mut heard: std::collections::BTreeMap<u16, usize> = Default::default();
     let mut frame = 0usize;
+    let mut written = 0usize;
     let mut logged = 0usize;
     let mut waves_max = 0usize;
     let mut waves_total = 0usize;
@@ -119,7 +93,7 @@ fn main() -> ExitCode {
     let mut active_max = 0usize;
 
     for _ in 0..passes {
-        let drew = d.tick(&archive);
+        let drew = d.tick(archive);
         for id in d.take_sounds() {
             *heard.entry(id).or_insert(0) += 1;
         }
@@ -135,12 +109,13 @@ fn main() -> ExitCode {
             println!("[{t:6} {secs:7.1}s] {}", d.log[logged]);
             logged += 1;
         }
-        if drew && write_frames && (from..=to).contains(&d.ticks()) {
-            let path = out.join(format!("island_{frame:04}.png"));
+        if let Some(out) = out.as_ref().filter(|_| drew && (from..=to).contains(&d.ticks())) {
+            let path = out.join(format!("island_{written:04}.png"));
+            written += 1;
             // Once artwork with its own colours is on screen the indexed
             // buffer is only an approximation of it, so dump what the screen
             // actually shows.
-            let _ = if pack.is_empty() {
+            let wrote = if pack.is_empty() {
                 png::write_indexed(
                     &path,
                     d.stage.surface.width,
@@ -157,6 +132,10 @@ fn main() -> ExitCode {
                     &d.stage.surface.colour,
                 )
             };
+            if let Err(e) = wrote {
+                eprintln!("{}: {e}", path.display());
+                return ExitCode::FAILURE;
+            }
         }
         if drew {
             frame += 1;

@@ -12,6 +12,7 @@ import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dgds
+import original
 
 
 def crc(b):
@@ -19,7 +20,7 @@ def crc(b):
 
 
 def main():
-    path = sys.argv[1] if len(sys.argv) > 1 else 'original/RESOURCE.001'
+    path = sys.argv[1] if len(sys.argv) > 1 else original.path('RESOURCE.001')
     data = open(path, 'rb').read()
     records = dgds.read_archive(data)
     failed = False

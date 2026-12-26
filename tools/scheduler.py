@@ -15,6 +15,8 @@ See docs/SCHEDULER.md for what the fields mean.
 import argparse
 import struct
 
+import original
+
 ADS_TABLE = 0x166E      # {uint16 id; char name[13]; uint16 handle}
 SCENE_TABLE = 0x1756    # 17-byte records, zero-terminated
 RECORD = 17
@@ -189,10 +191,11 @@ def print_walking(exe_path, data):
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('exe', nargs='?', default='original/scrantic.exe')
+    ap.add_argument('exe', nargs='?')
     ap.add_argument('--walk', action='store_true',
                     help='dump the walk routes and step paths instead')
     args = ap.parse_args()
+    args.exe = args.exe or original.path('scrantic.exe')
 
     if args.walk:
         print_walking(args.exe, data_segment(args.exe))

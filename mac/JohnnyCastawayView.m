@@ -18,7 +18,6 @@
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/QuartzCore.h>
 #import <ScreenSaver/ScreenSaver.h>
-#include <time.h>
 
 #include "johnny_saver.h"
 
@@ -196,16 +195,7 @@ static NSString *configPath(void) {
         [self close];
         return;
     }
-    time_t clock = time(NULL);
-    struct tm *t = localtime(&clock);
-    JCLocalTime local = {
-        .year = t->tm_year + 1900,
-        .month = (uint32_t)t->tm_mon + 1,
-        .day = (uint32_t)t->tm_mday,
-        .hour = (uint32_t)t->tm_hour,
-        .minute = (uint32_t)t->tm_min,
-    };
-    BOOL drew = jc_step(_saver, (uint64_t)(CACurrentMediaTime() * 1000), local);
+    BOOL drew = jc_step(_saver, (uint64_t)(CACurrentMediaTime() * 1000));
 
     const char *error = jc_error(_saver);
     if (error) {
