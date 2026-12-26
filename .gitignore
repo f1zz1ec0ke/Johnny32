@@ -16,6 +16,10 @@ __pycache__/
 
 # Rust build output
 johnny/target/
+mac/target/
+
+# The macOS screensaver, which has the original's data inside it
+mac/build/
 
 # jcrender debug output
 frames/

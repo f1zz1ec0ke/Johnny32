@@ -1,10 +1,9 @@
 name: ci
 
-# What can be checked without the original data: the port builds on Linux
-# and checks for Windows, its unit tests pass, clippy is quiet, and every
-# tool at least parses. The oracle, the sweeps and the soaks need
-# RESOURCE.001 and SCRANTIC.EXE, which are not in the repository;
-# `bash tools/check.sh` runs those locally.
+# The quick checks: the port builds on Linux and checks for Windows, its unit
+# tests pass, clippy is quiet, every tool at least parses, and the macOS
+# screensaver builds, loads and draws. The oracle, the sweeps and the soaks
+# take too long for here; `bash tools/check.sh` runs those locally.
 
 on:
   push:
@@ -30,6 +29,31 @@ jobs:
         run: cargo clippy --release --manifest-path johnny/Cargo.toml --all-targets -- -D warnings
       - name: check for Windows
         run: cargo check --release --manifest-path johnny/Cargo.toml --target x86_64-pc-windows-msvc
+
+  mac:
+    runs-on: macos-latest
+    env:
+      CFLAGS: -Werror
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: mac
+      - name: test
+        run: cargo test --release --manifest-path mac/Cargo.toml
+      - name: clippy
+        run: cargo clippy --release --manifest-path mac/Cargo.toml --all-targets -- -D warnings
+      - name: original data
+        run: |
+          brew install p7zip upx
+          python3 tools/extract_original.py
+      - name: build the screensaver
+        run: bash mac/build.sh
+      - name: load it and watch it
+        run: bash mac/check.sh
 
   tools:
     runs-on: ubuntu-latest

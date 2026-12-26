@@ -1,0 +1,20 @@
+[package]
+name = "johnny_saver"
+version = "0.1.0"
+edition = "2021"
+description = "The Johnny Castaway port behind a C interface, for the macOS screensaver"
+license = "MIT"
+
+# The engine and nothing else, as in `johnny/`. The Cocoa half is
+# `JohnnyCastawayView.m`, which `build.sh` compiles with the system's clang.
+[dependencies]
+johnny = { path = "../johnny" }
+
+[lib]
+name = "johnny_saver"
+path = "src/lib.rs"
+crate-type = ["staticlib"]
+
+[profile.release]
+lto = true
+opt-level = 3

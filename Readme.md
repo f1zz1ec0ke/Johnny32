@@ -60,21 +60,36 @@ cargo build --release --manifest-path johnny/Cargo.toml
 ./johnny/target/release/jcisland 600               # -> frames/*.png
 ```
 
+`jcisland` writes PNG frames rather than opening a window; the live displays
+are the macOS and Windows screensavers. `ffmpeg -framerate 20 -i
+frames/island_%04d.png johnny.mp4` turns a run into a video.
+
 ### macOS
+
+A screensaver for macOS 11 or later. Building it needs Apple's command line
+tools (`xcode-select --install`) as well as Rust.
 
 ```sh
 brew install p7zip upx python3
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 
 git clone https://github.com/f1zz1ec0ke/Johnny32 && cd Johnny32
-python3 tools/extract_original.py
-cargo build --release --manifest-path johnny/Cargo.toml
-./johnny/target/release/jcisland 600
+python3 tools/extract_original.py                  # -> original/
+bash mac/build.sh --install                        # -> ~/Library/Screen Savers
 ```
 
-On both, `jcisland` writes PNG frames rather than opening a window; the only
-live display is the Windows shell. `ffmpeg -framerate 20 -i
-frames/island_%04d.png johnny.mp4` turns a run into a video.
+Then pick **Johnny Castaway** under Screen Saver in System Settings (under
+Wallpaper on macOS 26); it may be at the end of the list, under Other.
+**Options** there sets the sounds, the clouds, the waves, when his day begins
+and the speed. Every display shows the same island.
+
+A macOS screensaver is sandboxed, so the build puts your copy of the data
+inside the bundle; for the same reason, do not pass the bundle on. `johnny.ini`
+is in the sandbox too, at `~/Library/Containers/com.apple.ScreenSaver.Engine.legacyScreenSaver/Data/Library/Application Support/Johnny Castaway/`.
+
+`bash mac/check.sh` loads what was built and checks what it draws. To take the
+screensaver out again, delete `~/Library/Screen Savers/Johnny Castaway.saver`.
+The tools above work here as well.
 
 ### Windows
 
@@ -114,9 +129,10 @@ container.
 
 ## Settings
 
-Settings live in `johnny.ini` beside the screensaver, under the same section
-and key names the original used in `SCRANTIC.INI`, so a 1992 file works as it
-is. `Speed` is the one key the original did not have.
+Settings live in `johnny.ini`, beside the screensaver on Windows and in its
+sandbox on macOS, under the same section and key names the original used in
+`SCRANTIC.INI`, so a 1992 file works as it is. `Speed` is the one key the
+original did not have.
 
 ```ini
 [ScreenSaver.ScreenAntics]
@@ -358,6 +374,7 @@ johnny/src/bin/jcisle.rs    the island against the engine's own render of it
 
 johnny/                     the Rust port
 johnny/src/bin/johnny_scr.rs   the Windows .scr shell
+mac/                        the macOS .saver shell
 docs/                       what was found, and how the formats work
 ```
 

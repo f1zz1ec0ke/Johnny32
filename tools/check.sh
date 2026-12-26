@@ -62,6 +62,8 @@ run 1 cargo build --release --manifest-path johnny/Cargo.toml
 step tests
 tests=$(cargo test --release --manifest-path johnny/Cargo.toml 2>&1) || fail=1
 echo "$tests" | grep -E "^test result: ok\. [1-9][0-9]* passed|FAILED|^error" | head -2
+tests=$(cargo test --release --manifest-path mac/Cargo.toml 2>&1) || fail=1
+echo "$tests" | grep -E "^test result: ok\. [1-9][0-9]* passed|FAILED|^error" | head -2
 step interpreter
 run 3 python3 tools/x86.py --selftest
 step verify
