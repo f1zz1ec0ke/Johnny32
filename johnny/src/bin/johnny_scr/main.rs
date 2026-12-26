@@ -4,7 +4,7 @@
 //!
 //! * `/s` — full screen, the actual screensaver
 //! * `/p <HWND>` — draw into the little preview pane in the settings dialog
-//! * `/c[:<HWND>]` — show the configuration dialog
+//! * `/c[:<HWND>]` — show the settings window, see `options`
 //!
 //! Rename the resulting `johnny_scr.exe` to `Johnny.scr`, drop it in
 //! `C:\Windows\System32`, and put `RESOURCE.001` and `RESOURCE.MAP` from your
@@ -32,6 +32,10 @@ fn main() {
 fn main() {
     windows_main();
 }
+
+#[cfg(windows)]
+#[allow(non_snake_case, non_camel_case_types, clippy::upper_case_acronyms)]
+mod options;
 
 #[cfg(windows)]
 mod win {
@@ -79,6 +83,7 @@ mod win {
     pub const IDC_ARROW: usize = 32512;
 
     pub const MB_OK: u32 = 0x0000_0000;
+    pub const MB_ICONWARNING: u32 = 0x0000_0030;
     pub const MB_ICONINFORMATION: u32 = 0x0000_0040;
 
     #[repr(C)]
@@ -332,7 +337,7 @@ fn windows_main() {
     enum Mode {
         Saver,
         Preview(HWND),
-        Config,
+        Config(HWND),
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let flag = args
@@ -344,12 +349,11 @@ fn windows_main() {
         let digits: String = s.chars().filter(|c| c.is_ascii_digit()).collect();
         digits.parse::<usize>().unwrap_or(0) as HWND
     };
+    let parent = match flag.get(1..) {
+        Some(rest) if !rest.is_empty() => parent_hwnd(rest),
+        _ => parent_hwnd(args.get(1).map_or("", |a| a)),
+    };
     let mode = if flag.starts_with('p') {
-        let rest = match flag.strip_prefix('p') {
-            Some(r) if !r.is_empty() => r.to_string(),
-            _ => args.get(1).cloned().unwrap_or_default(),
-        };
-        let parent = parent_hwnd(&rest);
         if parent.is_null() {
             // A preview request we cannot honour. Falling through to the
             // full-screen arm here would blank the whole desktop from the
@@ -358,7 +362,9 @@ fn windows_main() {
         }
         Mode::Preview(parent)
     } else if flag.starts_with('c') || flag.is_empty() {
-        Mode::Config
+        // The dialog Settings was pressed in, which the window belongs over.
+        let parent = if unsafe { IsWindow(parent) } != 0 { parent } else { std::ptr::null_mut() };
+        Mode::Config(parent)
     } else {
         Mode::Saver
     };
@@ -373,26 +379,8 @@ fn windows_main() {
     };
 
     let config = Settings::path();
-    if mode == Mode::Config {
-        say(&format!(
-            "Johnny Castaway\r\n\r\n\
-             A native reimplementation of the 1992 Dynamix screensaver, built \
-             from a disassembly of the original.\r\n\r\n\
-             Place RESOURCE.001 and RESOURCE.MAP from your own copy of the \
-             original beside this screensaver, or set JC_DATA to the folder \
-             holding them.\r\n\r\n\
-             Settings live in {}, in the \
-             same [ScreenSaver.ScreenAntics] section and under the same key \
-             names the original used in SCRANTIC.INI. StartTime is when \
-             Johnny's day begins as HHMM (default 0900) -- his day is eight \
-             real hours, so nine puts dusk at three and the next dawn at \
-             five. Speed is a percentage of the rate the data was authored \
-             at (default 100). Sounds, Clouds and Waves turn those off.\r\n\r\n\
-             Introduction and NumDays are not settings: they are how far \
-             Johnny's eleven-day story has got, written back as it moves so \
-             it carries on where it left off.",
-            config.display()
-        ));
+    if let Mode::Config(parent) = mode {
+        options::show(parent, &config);
         return;
     }
 

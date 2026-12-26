@@ -1,9 +1,10 @@
 name: ci
 
 # The quick checks: the port builds on Linux and checks for Windows, its unit
-# tests pass, clippy is quiet, every tool at least parses, and the macOS
-# screensaver builds, loads and draws. The oracle, the sweeps and the soaks
-# take too long for here; `bash tools/check.sh` runs those locally.
+# tests pass, clippy is quiet, every tool at least parses, and the macOS and
+# Windows screensavers build, run and draw on the real thing. The oracle, the
+# sweeps and the soaks take too long for here; `bash tools/check.sh` runs those
+# locally.
 
 on:
   push:
@@ -54,6 +55,31 @@ jobs:
         run: bash mac/build.sh
       - name: load it and watch it
         run: bash mac/check.sh
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: johnny
+      - name: original data
+        run: |
+          choco install upx --no-progress -y
+          py tools\extract_original.py
+      - name: test
+        run: cargo test --release --manifest-path johnny/Cargo.toml
+      - name: build the screensaver
+        run: cargo build --release --manifest-path johnny/Cargo.toml --bin johnny_scr
+      - name: run it and watch it
+        shell: powershell
+        run: tools\check_windows.ps1 -Pictures pictures
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: settings-window
+          path: pictures/settings*.png
 
   tools:
     runs-on: ubuntu-latest

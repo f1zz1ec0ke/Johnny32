@@ -156,6 +156,20 @@ impl Settings {
         std::fs::write(path, text)
     }
 
+    /// Save to `path`, or to `spare` if this user cannot write there. Returns
+    /// the one it went to.
+    pub fn save_or(&self, path: &Path, spare: Option<&Path>) -> std::io::Result<PathBuf> {
+        let Err(e) = self.save(path) else {
+            return Ok(path.to_path_buf());
+        };
+        let Some(spare) = spare else { return Err(e) };
+        if let Some(folder) = spare.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        self.save(spare)?;
+        Ok(spare.to_path_buf())
+    }
+
     /// Let the environment win, for the tools. Nothing the screensaver does
     /// depends on this; it is how `jcisland` and `jcplay` stay one command
     /// long.
@@ -242,15 +256,8 @@ impl StoryKeeper {
         // edited since we started, and not one the environment overrode.
         let mut s = Settings::load(&self.path);
         (s.story_offered, s.story_reached, s.story_date) = story;
-        if s.save(&self.path).is_ok() {
-            return;
-        }
-        if let Some(spare) = self.spare.take() {
-            if let Some(folder) = spare.parent() {
-                let _ = std::fs::create_dir_all(folder);
-            }
-            let _ = s.save(&spare);
-            self.path = spare;
+        if let Ok(path) = s.save_or(&self.path, self.spare.as_deref()) {
+            self.path = path;
         }
     }
 }

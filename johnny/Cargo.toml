@@ -16,7 +16,7 @@ path = "src/lib.rs"
 # The screensaver itself.
 [[bin]]
 name = "johnny_scr"
-path = "src/bin/johnny_scr.rs"
+path = "src/bin/johnny_scr/main.rs"
 
 # Watching it: the whole island, one script, one frame.
 [[bin]]

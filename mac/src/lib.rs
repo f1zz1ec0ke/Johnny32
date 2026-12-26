@@ -1,6 +1,6 @@
 //! The engine behind a C interface, for the macOS screensaver.
 //!
-//! `johnny_scr.rs` is one program that owns its window, its loop and its
+//! `johnny_scr` is one program that owns its window, its loop and its
 //! exit. A macOS screensaver is a plug-in: the system loads it into a process
 //! of its own, makes a view per display and decides when to stop. So the half
 //! that knows Cocoa is `JohnnyCastawayView.m`, and this is the half that knows
