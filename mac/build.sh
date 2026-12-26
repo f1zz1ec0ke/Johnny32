@@ -44,7 +44,7 @@ case "$(rustc -vV | sed -n 's/^host: //p')" in
 esac
 # shellcheck disable=SC2086  # CFLAGS is a list
 xcrun clang -arch "$arch" -bundle -fobjc-arc -O2 -Wall -Wextra ${CFLAGS:-} \
-    -framework Cocoa -framework QuartzCore -framework ScreenSaver -Wl,-dead_strip \
+    -framework Cocoa -framework IOSurface -framework QuartzCore -framework ScreenSaver -Wl,-dead_strip \
     -o "$saver/Contents/MacOS/Johnny Castaway" \
     "$mac/JohnnyCastawayView.m" "$mac/target/release/libjohnny_saver.a"
 

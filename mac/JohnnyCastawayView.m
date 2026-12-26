@@ -16,6 +16,7 @@
 //    `NSApplicationSupportDirectory` leads and johnny.ini goes.
 
 #import <Cocoa/Cocoa.h>
+#import <IOSurface/IOSurface.h>
 #import <QuartzCore/QuartzCore.h>
 #import <ScreenSaver/ScreenSaver.h>
 
@@ -257,16 +258,102 @@ static NSString *configPath(void) {
 
 @end
 
+#pragma mark - The enlarged picture
+
+enum { SURFACES = 3 };
+
+/// The picture at the size of one display. At 4K that is twenty-five megabytes
+/// eighteen times a second, which is too much to hand over as an image each
+/// time. So it goes in memory that the window server reads for itself, and only
+/// the lines that changed are written. There are three of them, for one to be
+/// on the display and one on its way there while the third is written to.
+@interface JohnnyCastawayEnlargement : NSObject
+- (instancetype)initWithWidth:(size_t)width height:(size_t)height;
+/// What a layer needs to show `picture`, or nil if there is no memory for it.
+- (id)draw:(NSData *)picture;
+@end
+
+@implementation JohnnyCastawayEnlargement {
+    size_t _width;
+    JCEnlarger *_enlarger;
+    IOSurface *_surfaces[SURFACES];
+    /// The lines each has missed.
+    NSRange _missed[SURFACES];
+    int _shown;
+}
+
+- (instancetype)initWithWidth:(size_t)width height:(size_t)height {
+    self = [super init];
+    if (self) {
+        _width = width;
+        _enlarger = jc_enlarger_new(width, height);
+        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        id colours = CFBridgingRelease(CGColorSpaceCopyPropertyList(space));
+        CGColorSpaceRelease(space);
+        for (int i = 0; i < SURFACES; i++) {
+            _surfaces[i] = [[IOSurface alloc] initWithProperties:@{
+                IOSurfacePropertyKeyWidth : @(width),
+                IOSurfacePropertyKeyHeight : @(height),
+                IOSurfacePropertyKeyBytesPerElement : @(sizeof(uint32_t)),
+                IOSurfacePropertyKeyPixelFormat : @((uint32_t)'BGRA'),
+            }];
+            [_surfaces[i] setAttachment:colours forKey:(__bridge NSString *)kIOSurfaceColorSpace];
+        }
+    }
+    return self;
+}
+
+- (void)dealloc {
+    jc_enlarger_free(_enlarger);
+}
+
+- (id)draw:(NSData *)picture {
+    NSRange changed;
+    const uint32_t *pixels =
+        jc_enlarge(_enlarger, picture.bytes, &changed.location, &changed.length);
+    for (int i = 0; i < SURFACES && changed.length; i++) {
+        _missed[i] = _missed[i].length ? NSUnionRange(_missed[i], changed) : changed;
+    }
+    if (_missed[_shown].length == 0) {
+        return _surfaces[_shown];
+    }
+
+    // The one that has waited longest, unless the display is not done with it.
+    int next = (_shown + 1) % SURFACES, other = (_shown + 2) % SURFACES;
+    if (_surfaces[next].inUse && !_surfaces[other].inUse) {
+        next = other;
+    }
+    IOSurface *surface = _surfaces[next];
+    if (!surface || [surface lockWithOptions:0 seed:NULL] != KERN_SUCCESS) {
+        return nil;
+    }
+    uint8_t *base = surface.baseAddress;
+    size_t stride = (size_t)surface.bytesPerRow;
+    for (size_t y = _missed[next].location; y < NSMaxRange(_missed[next]); y++) {
+        const uint32_t *from = pixels + y * _width;
+        uint32_t *to = (uint32_t *)(base + y * stride);
+        for (size_t x = 0; x < _width; x++) {
+            to[x] = from[x] | 0xFF000000; // nothing shows through
+        }
+    }
+    [surface unlockWithOptions:0 seed:NULL];
+    _missed[next] = NSMakeRange(0, 0);
+    _shown = next;
+    return surface;
+}
+
+@end
+
 #pragma mark - The view
 
-/// Pixels as the engine lays them out, as a `CGImage`.
-static id image(NSData *pixels, size_t width, size_t height) {
+/// The engine's picture as a `CGImage`.
+static id image(NSData *pixels) {
     CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)pixels);
     CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     CGBitmapInfo layout =
         (CGBitmapInfo)kCGImageAlphaNoneSkipFirst | (CGBitmapInfo)kCGBitmapByteOrder32Little;
-    CGImageRef image = CGImageCreate(width, height, 8, 32, width * sizeof(uint32_t), space, layout,
-                                     provider, NULL, false, kCGRenderingIntentDefault);
+    CGImageRef image = CGImageCreate(JC_WIDTH, JC_HEIGHT, 8, 32, JC_WIDTH * sizeof(uint32_t), space,
+                                     layout, provider, NULL, false, kCGRenderingIntentDefault);
     CGColorSpaceRelease(space);
     CGDataProviderRelease(provider);
     return CFBridgingRelease(image);
@@ -281,9 +368,9 @@ static id image(NSData *pixels, size_t width, size_t height) {
     /// The island, in pixels of the display and not in points.
     size_t _width;
     size_t _height;
-    /// NULL until there is something to enlarge. It holds some thirty
-    /// megabytes for a 4K display, so a view that is put away must not keep it.
-    JCEnlarger *_enlarger;
+    /// This takes a hundred megabytes for a 4K display, so a view that is put
+    /// away must not keep it.
+    JohnnyCastawayEnlargement *_enlargement;
 
     NSWindow *_sheet;
     NSButton *_sounds;
@@ -321,17 +408,6 @@ static id image(NSData *pixels, size_t width, size_t height) {
     return self;
 }
 
-- (void)dealloc {
-    [self freeEnlarger];
-}
-
-- (void)freeEnlarger {
-    if (_enlarger) {
-        jc_enlarger_free(_enlarger);
-        _enlarger = NULL;
-    }
-}
-
 - (void)setFrameSize:(NSSize)size {
     [super setFrameSize:size];
     [self place];
@@ -353,7 +429,7 @@ static id image(NSData *pixels, size_t width, size_t height) {
     if (width != _width || height != _height) {
         _width = width;
         _height = height;
-        [self freeEnlarger];
+        _enlargement = nil;
     }
 
     CGFloat w = width / scale, h = height / scale;
@@ -372,18 +448,17 @@ static id image(NSData *pixels, size_t width, size_t height) {
 /// wider than others: see `enlarge.rs`.
 - (id)contents {
     if (!_picture) {
-        [self freeEnlarger];
+        _enlargement = nil;
         return nil;
     }
-    if (_width % JC_WIDTH == 0 && _height % JC_HEIGHT == 0) {
-        return image(_picture, JC_WIDTH, JC_HEIGHT);
+    id enlarged = nil;
+    if (_width % JC_WIDTH || _height % JC_HEIGHT) {
+        if (!_enlargement) {
+            _enlargement = [[JohnnyCastawayEnlargement alloc] initWithWidth:_width height:_height];
+        }
+        enlarged = [_enlargement draw:_picture];
     }
-    if (!_enlarger) {
-        _enlarger = jc_enlarger_new(_width, _height);
-    }
-    const uint32_t *pixels = jc_enlarge(_enlarger, _picture.bytes);
-    size_t length = _width * _height * sizeof *pixels;
-    return image([NSData dataWithBytes:pixels length:length], _width, _height);
+    return enlarged ?: image(_picture);
 }
 
 - (void)show:(NSData *)picture message:(NSString *)message {

@@ -49,8 +49,10 @@ JCEnlarger *jc_enlarger_new(size_t width, size_t height);
 void jc_enlarger_free(JCEnlarger *enlarger);
 
 /// `width` * `height` pixels, laid out like the picture. Good until the next
-/// call for this enlarger. It is quicker when little has changed since the last.
-const uint32_t *jc_enlarge(JCEnlarger *enlarger, const uint32_t *picture);
+/// call for this enlarger. `lines` lines from `first` on may have changed since
+/// the last call, and no others.
+const uint32_t *jc_enlarge(JCEnlarger *enlarger, const uint32_t *picture, size_t *first,
+                           size_t *lines);
 
 /// The .WAV the last step wants played in place of whatever is playing, or
 /// NULL. Asking takes it. The bytes are good until `jc_close`.

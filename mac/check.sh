@@ -17,7 +17,7 @@ arch=$(lipo -archs "$saver/Contents/MacOS/Johnny Castaway")
 # shellcheck disable=SC2086  # CFLAGS is a list
 xcrun clang -arch "$arch" -fobjc-arc -O2 -Wall -Wextra ${CFLAGS:-} \
     -mmacosx-version-min=11.0 \
-    -framework Cocoa -framework QuartzCore -framework ScreenSaver \
+    -framework Cocoa -framework IOSurface -framework QuartzCore -framework ScreenSaver \
     -o "$mac/build/check" "$mac/check.m" "$mac/target/release/libjohnny_saver.a"
 
 config=$(mktemp -d)

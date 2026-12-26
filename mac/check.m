@@ -2,10 +2,11 @@
 // check.sh, which sets JC_CONFIG so that nobody's settings are touched.
 
 #import <Cocoa/Cocoa.h>
+#import <IOSurface/IOSurface.h>
 #import <QuartzCore/QuartzCore.h>
 #import <ScreenSaver/ScreenSaver.h>
 #include <dlfcn.h>
-#include <malloc/malloc.h>
+#include <mach/mach.h>
 #include <sys/resource.h>
 
 #include "johnny_saver.h"
@@ -111,8 +112,26 @@ static int apart(NSData *one, const uint32_t *two) {
     return most;
 }
 
+/// What a view is showing, whichever way it does that.
 static CGImageRef contents(ScreenSaverView *view) {
-    return (__bridge CGImageRef)island(view).contents;
+    id shown = island(view).contents;
+    if (![shown isKindOfClass:IOSurface.class]) {
+        return (__bridge CGImageRef)shown;
+    }
+    IOSurface *surface = shown;
+    [surface lockWithOptions:kIOSurfaceLockReadOnly seed:NULL];
+    size_t stride = (size_t)surface.bytesPerRow, height = (size_t)surface.height;
+    NSData *bytes = [NSData dataWithBytes:surface.baseAddress length:stride * height];
+    [surface unlockWithOptions:kIOSurfaceLockReadOnly seed:NULL];
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)bytes);
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGBitmapInfo layout =
+        (CGBitmapInfo)kCGImageAlphaNoneSkipFirst | (CGBitmapInfo)kCGBitmapByteOrder32Little;
+    CGImageRef image = CGImageCreate((size_t)surface.width, height, 8, 32, stride, space, layout,
+                                     provider, NULL, false, kCGRenderingIntentDefault);
+    CGColorSpaceRelease(space);
+    CGDataProviderRelease(provider);
+    return (CGImageRef)CFAutorelease(image);
 }
 
 /// A view that the picture does not go into a whole number of times.
@@ -129,7 +148,8 @@ static void compareEnlarged(ScreenSaverView *view, const uint32_t *want) {
         return;
     }
     JCEnlarger *enlarger = jc_enlarger_new(width, height);
-    const uint32_t *even = jc_enlarge(enlarger, want);
+    size_t first = 0, lines = 0;
+    const uint32_t *even = jc_enlarge(enlarger, want, &first, &lines);
     check(memcmp(pixels(shown).bytes, even, width * height * sizeof *even) == 0,
           @"with every dot the same size");
     jc_enlarger_free(enlarger);
@@ -190,9 +210,10 @@ static void measure(ScreenSaverView *view) {
 }
 
 static double megabytes(void) {
-    malloc_statistics_t all;
-    malloc_zone_statistics(NULL, &all);
-    return all.size_in_use / 1048576.0;
+    task_vm_info_data_t all;
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&all, &count);
+    return all.phys_footprint / 1048576.0;
 }
 
 /// The system keeps the views it is done with, so they must not keep much.
@@ -206,8 +227,9 @@ static void putAway(ScreenSaverView *view) {
     [view performSelectorOnMainThread:@selector(clear) withObject:nil waitUntilDone:YES];
     spin(0.5);
     double after = megabytes() - before;
-    check(contents(view) == nil && after < 5,
-          [NSString stringWithFormat:@"a view that is put away keeps nothing (%.0f MB, then %.0f)",
+    check(contents(view) == NULL && running > 50 && after < 20,
+          [NSString stringWithFormat:@"a view that is put away gives back its memory: %.0f MB, "
+                                     @"then %.0f",
                                      running, after]);
 }
 
@@ -247,7 +269,8 @@ static void comparePicture(ScreenSaverView *view, const uint32_t *want) {
     }
     free(got);
     check(lit > width * height / 10, @"the title card is not a black screen");
-    check(wrong == 0, [NSString stringWithFormat:@"every pixel is the engine's (%d differ)", wrong]);
+    check(wrong == 0,
+          [NSString stringWithFormat:@"every pixel is the engine's (%d differ)", wrong]);
     check(spill == 0, [NSString stringWithFormat:@"black either side (%d are not)", spill]);
 }
 

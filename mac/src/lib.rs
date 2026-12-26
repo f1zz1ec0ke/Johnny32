@@ -198,15 +198,19 @@ pub unsafe extern "C" fn jc_enlarger_free(enlarger: *mut JCEnlarger) {
 }
 
 /// # Safety
-/// `enlarger` came from `jc_enlarger_new`, and `picture` has as many pixels as
-/// what `jc_picture` returns.
+/// `enlarger` came from `jc_enlarger_new`, `picture` has as many pixels as what
+/// `jc_picture` returns, and `first` and `lines` can be written to.
 #[no_mangle]
 pub unsafe extern "C" fn jc_enlarge(
     enlarger: *mut JCEnlarger,
     picture: *const u32,
+    first: *mut usize,
+    lines: *mut usize,
 ) -> *const u32 {
     let enlarger = &mut (*enlarger).0;
-    enlarger.draw(std::slice::from_raw_parts(picture, PICTURE.0 * PICTURE.1));
+    let picture = std::slice::from_raw_parts(picture, PICTURE.0 * PICTURE.1);
+    let changed = enlarger.draw(picture);
+    (*first, *lines) = (changed.start, changed.len());
     enlarger.pixels.as_ptr()
 }
 
@@ -304,13 +308,21 @@ mod tests {
 
     #[test]
     fn a_picture_can_be_enlarged_from_c() {
-        let picture: Vec<u32> = (0..640 * 480).map(|i| i % 640 * 0x100 + i / 640 % 256).collect();
+        const PIXELS: usize = 1440 * 1080;
+        let mut picture = vec![0x12_3456; 640 * 480];
+        let (mut first, mut lines) = (9, 9);
         unsafe {
             let enlarger = jc_enlarger_new(1440, 1080);
-            for _ in 0..2 {
-                let big = std::slice::from_raw_parts(jc_enlarge(enlarger, picture.as_ptr()), 1440 * 1080);
-                assert_eq!((big[0], big[1440 * 1080 - 1]), (picture[0], picture[640 * 480 - 1]));
-            }
+            jc_enlarge(enlarger, picture.as_ptr(), &mut first, &mut lines);
+            assert_eq!((first, lines), (0, 1080));
+            jc_enlarge(enlarger, picture.as_ptr(), &mut first, &mut lines);
+            assert_eq!(lines, 0);
+            // The last line of dots is the last two and a quarter of these.
+            picture[640 * 480 - 1] = 0x65_4321;
+            let big = jc_enlarge(enlarger, picture.as_ptr(), &mut first, &mut lines);
+            assert_eq!((first, lines), (1077, 3));
+            let big = std::slice::from_raw_parts(big, PIXELS);
+            assert_eq!((big[0], big[PIXELS - 1]), (0x12_3456, 0x65_4321));
             jc_enlarger_free(enlarger);
         }
     }
