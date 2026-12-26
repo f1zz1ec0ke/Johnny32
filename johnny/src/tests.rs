@@ -1051,3 +1051,32 @@ fn the_original_is_found_by_name_and_where_it_is_now() {
     assert!(damaged.contains("is damaged"), "{damaged}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// `seg4:0x056B` rounds the time down to the half hour before it is turned
+/// into a phase. Without that, night falls at ten to three.
+#[test]
+fn the_light_changes_on_the_half_hour() {
+    use crate::director::{on_the_half_hour, phase_at};
+    let phase = |hhmm| phase_at(on_the_half_hour(hhmm), 900);
+    for hour in 0..24u16 {
+        for minute in 0..60u16 {
+            let since = (hour * 60 + minute + 24 * 60 - 9 * 60) / 30 % 16;
+            assert_eq!(phase(hour * 100 + minute) as u16, since, "{hour}:{minute:02}");
+        }
+    }
+}
+
+/// What is left of a damaged stream may be shorter than one code.
+#[test]
+fn a_stream_that_stops_inside_a_code_is_short() {
+    let mut roll = 0x2545_F491_4F6C_DD1Du64;
+    for _ in 0..2000 {
+        roll ^= roll << 13;
+        roll ^= roll >> 7;
+        roll ^= roll << 17;
+        let n = 300 + (roll % 900) as usize;
+        // Nine-bit literals, so the codes widen as the table fills.
+        let data: Vec<u8> = (0..n).map(|i| (roll >> (i % 57)) as u8 & 0x7F).collect();
+        assert!(crate::dgds::lzw_decompress(&data, 1 << 20).len() < 1 << 20);
+    }
+}

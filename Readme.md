@@ -118,6 +118,7 @@ text file called `johnny.ini`, next to the screensaver:
 [ScreenSaver.ScreenAntics]
 StartTime=900     ; when his day starts: 900 is 9:00, 1330 is 13:30
 Sounds=1          ; 1 is on, 0 is off
+Background=1      ; the sea and sky. Off, the island is on black
 Clouds=1
 Waves=1
 Speed=100         ; 50 is half speed, 200 is double

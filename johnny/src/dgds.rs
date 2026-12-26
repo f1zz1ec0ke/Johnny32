@@ -325,7 +325,11 @@ impl<'a> LzwReader<'a> {
             self.block_len = n;
             self.src += n;
             self.bit_off = 0;
-            self.avail_bits = n * 8 - (self.code_size as usize - 1);
+            // Too short to hold one code: the stream ends here.
+            self.avail_bits = (n * 8).saturating_sub(self.code_size as usize - 1);
+            if self.avail_bits == 0 {
+                return None;
+            }
         }
         let block = &self.data[self.block_start..self.block_start + self.block_len];
         let mut code = 0usize;

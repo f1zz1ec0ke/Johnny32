@@ -62,6 +62,7 @@ mod win {
     pub const WM_LBUTTONDOWN: u32 = 0x0201;
     pub const WM_RBUTTONDOWN: u32 = 0x0204;
     pub const WM_MBUTTONDOWN: u32 = 0x0207;
+    pub const WM_MOUSEWHEEL: u32 = 0x020A;
 
     pub const PM_REMOVE: u32 = 0x0001;
     pub const SM_XVIRTUALSCREEN: i32 = 76;
@@ -303,7 +304,8 @@ fn windows_main() {
                 QUIT.store(true, Ordering::Relaxed);
                 0
             }
-            WM_KEYDOWN | WM_SYSKEYDOWN | WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => {
+            WM_KEYDOWN | WM_SYSKEYDOWN | WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN
+            | WM_MOUSEWHEEL => {
                 if !IS_PREVIEW.load(Ordering::Relaxed) {
                     QUIT.store(true, Ordering::Relaxed);
                 }

@@ -9,8 +9,8 @@
 //!    `OCEAN00/01/02.SCR` at random, from the pointer table at `ds:0x0262`;
 //!    from phase 12 on, `NIGHT.SCR` at `ds:0x02D3`. All four are 640x480.
 //! 2. **The island**, out of `BACKGRND.BMP`. Six pieces at fixed positions,
-//!    two of them on a coin flip that is remembered for the session
-//!    (`ds:0x30C2`, rolled once at `seg3:0x0226`).
+//!    two of them on a coin flip made for each queue (`ds:0x30C2`, at
+//!    `seg3:0x0226`).
 //! 3. **The surf.** Seven patches of breaking water round the shore, three
 //!    frames each, driven by three counters that chase each other so the
 //!    whole shoreline does not move in lockstep.
@@ -28,7 +28,7 @@ pub const SURF_TICKS: u32 = 4;
 /// through the handle table at `ds:0x30AC`, and the addresses are where each
 /// is set up in segment 3.
 ///
-/// `seg3:0x0226` flips a coin into `ds:0x30C2` once a session, and that picks
+/// `seg3:0x0226` flips a coin into `ds:0x30C2` once a queue, and that picks
 /// between **two islands**, not between an island and some trimmings. With
 /// the flip up, the sandbar carries the beach forward and the rock sits
 /// offshore, and four more patches of surf come with them; the placement
@@ -304,9 +304,11 @@ pub struct Backdrop {
     /// waves and the glints share that pool, so this is a flat calm.
     pub still_water: bool,
     /// Bit 0x0010 (`seg3:0x1CA9`): `ds:0x30B6`, the switch `seg3:0x1E73`
-    /// checks before drawing the holiday decoration on the island. The port
-    /// has no decorations to draw yet, so this is carried and not used.
+    /// checks before drawing the holiday decoration on the island.
     pub no_holiday: bool,
+    /// `Background` in the settings file (`ds:0x00B6`). `seg3:0x01B6` reads
+    /// it before it picks a sea, and lays down black instead if it is off.
+    pub allow_sea: bool,
     /// `Waves` in the settings file (`ds:0x00BA`). `seg3:0x0378` reads it
     /// alongside the per-scene flag: either one turns the water still.
     pub allow_waves: bool,
@@ -326,6 +328,7 @@ impl Default for Backdrop {
             no_holiday: false,
             // The two settings default on, the way `ds:0x00B8` and
             // `ds:0x00BA` ship.
+            allow_sea: true,
             allow_waves: true,
             allow_clouds: true,
         }
@@ -788,7 +791,13 @@ impl Scenery {
     /// the palm; `seg3:0x1D69` puts the raft on afterwards.
     fn rebuild(&mut self) {
         let mut surface = self.surface(self.sea_only.width, self.sea_only.height);
-        surface.draw_background(&self.sea_only);
+        if self.backdrop.cutaway || !self.backdrop.allow_sea {
+            // `seg3:0x01C4` clears the whole 640x480 to colour 5 rather than
+            // drawing a sea at all.
+            surface.fill(crate::render::BLACK);
+        } else {
+            surface.draw_background(&self.sea_only);
+        }
         if !self.backdrop.cutaway {
             let rock = self.sandbar();
             for &(frame, x, y, always) in ISLAND.iter() {
@@ -820,10 +829,6 @@ impl Scenery {
                     }
                 }
             }
-        } else {
-            // `seg3:0x01C4` clears the whole 640x480 to colour 5 rather than
-            // drawing a sea at all.
-            surface.fill(crate::render::BLACK);
         }
         self.base.pixels = surface.pixels;
         // Only carry colours when something in the sea actually had its own.
@@ -1175,8 +1180,8 @@ impl Scenery {
     }
 }
 
-/// Centre a background that is not screen-sized, rather than letting
-/// `draw_background`'s clamp decide.
+/// Pad a background that is not screen-sized out to the screen, from the top
+/// left.
 fn fit_to_screen(src: &Frame) -> Frame {
     let mut surface = Surface::new(SCREEN_W, SCREEN_H);
     surface.draw_background(src);

@@ -34,11 +34,12 @@ pub type Story = (u8, u8, (u16, u8, u8));
 pub struct Settings {
     /// Where `RESOURCE.001` and friends live. See `original::folder`.
     pub source_dir: String,
-    /// Draw the island at all (`ds:0x00B6`).
+    /// The sea and the sky (`ds:0x00B6`). Off, the island sits on black.
     pub background: bool,
     /// Clouds across the sky (`ds:0x00B8`).
     pub clouds: bool,
-    /// Surf and glints on the water (`ds:0x00BA`).
+    /// Waves and glints on the water (`ds:0x00BA`). The surf round the
+    /// island stays either way.
     pub waves: bool,
     /// Sound effects (`ds:0x00BC`). The loader does not even run when off.
     pub sounds: bool,
@@ -107,7 +108,7 @@ impl Settings {
             num("currentmonth", s.story_date.1 as u32) as u8,
             num("currentday", s.story_date.2 as u32) as u8,
         );
-        s.intro_ticks = num("introticks", s.intro_ticks);
+        s.intro_ticks = num("introticks", s.intro_ticks).min(crate::director::INTRO_MOST);
         s.speed = num("speed", s.speed).clamp(10, 400);
         s
     }
@@ -171,7 +172,7 @@ impl Settings {
             self.speed = v.clamp(10, 400);
         }
         if let Some(v) = num::<u32>("JC_INTRO") {
-            self.intro_ticks = v;
+            self.intro_ticks = v.min(crate::director::INTRO_MOST);
         }
         if let Some(v) = num::<u16>("JC_DAWN") {
             self.start_time = v;

@@ -242,8 +242,8 @@ impl Surface {
         }
         let (x2, y2) = (x + w - 1, y + h - 1);
         if filled {
-            for row in y..=y2 {
-                for col in x..=x2 {
+            for row in y.max(0)..=y2.min(self.height as i32 - 1) {
+                for col in x.max(0)..=x2.min(self.width as i32 - 1) {
                     self.put(col, row, index);
                 }
             }
@@ -282,7 +282,7 @@ impl Surface {
             let (a, b) = (cx - dx, cx + dx - 1);
             let y = cy - r + row;
             if filled {
-                for px in a..=b {
+                for px in a.max(0)..=b.min(self.width as i32 - 1) {
                     self.put(px, y, index);
                 }
             } else {

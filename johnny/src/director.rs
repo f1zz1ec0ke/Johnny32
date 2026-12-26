@@ -37,7 +37,7 @@ pub const STORY_DAYS: u8 = 11;
 /// `seg2:0x1516` calls the timer setup with 13, and `seg9:0x0781` turns that
 /// into `1000 / (13 * 18)` = 4ms per unit. The one timer the screensaver
 /// registers (`seg2:0x1522`) asks for an interval of 4 units, so its callback
-/// at `seg2:0x16CE` fires every 16ms of real time: it bumps the 32-bit tick
+/// at `seg2:0x16CE` fires every pass of real time: it bumps the 32-bit tick
 /// counter at `ds:0x2E72` and counts down the five delay slots.
 pub const MS_PER_TICK: u32 = 16;
 
@@ -160,6 +160,8 @@ const IDLE_LEAST: u32 = 0xB4;
 /// needs a length of its own or nobody would ever see it. `JC_INTRO` is that
 /// length in ticks, and 0 skips it.
 pub const INTRO_TICKS: u32 = 2 * 62;
+/// The longest it may be asked to stay up: a minute.
+pub const INTRO_MOST: u32 = 60 * 62;
 
 /// The dawn the config dialog starts at (`ds:0x00BE`), as HHMM. Segment 2
 /// writes this from the spinner in Screen Antics' settings.
@@ -180,14 +182,20 @@ pub enum Clock {
 
 /// The phase a clock time falls in, from `seg4:0x0C48`.
 ///
-/// `hhmm` is `hour * 100 + minute`, and the minute is only ever 0 or 30 --
-/// `seg4:0x056B` rounds it down to the half hour before calling. The `+ 14`
+/// `hhmm` is `hour * 100 + minute`. The time now has been through
+/// `on_the_half_hour`, and has to have been: at fifty minutes past, `hhmm / 50`
+/// is already the next one. `StartTime` goes in as it stands. The `+ 14`
 /// and the `mod 16` cancel between the two calls in `seg4:0x0587`; what is
 /// left is the number of half hours from dawn to now.
 pub fn half_hours(hhmm: u16) -> i32 {
     let hhmm = hhmm as i32;
     let index = hhmm / 50 + (hhmm % 100) / 30;
     (index + 14) % 16
+}
+
+/// `seg4:0x056B`: the minute rounded down to 0 or 30.
+pub fn on_the_half_hour(hhmm: u16) -> u16 {
+    hhmm / 100 * 100 + if hhmm % 100 >= 30 { 30 } else { 0 }
 }
 
 pub fn phase_at(hhmm: u16, dawn: u16) -> u8 {
@@ -362,7 +370,7 @@ impl Active {
     /// already going re-arms it; it does not rewind it.
     ///
     /// Rewinding instead is quietly awful: a rule that fires on several
-    /// passes running restarts the animation every 16ms, so it plays its
+    /// passes running restarts the animation every pass, so it plays its
     /// first frame over and over, never reaches its end, and never lets the
     /// scene that is waiting on it start.
     pub fn rearm(&mut self, repeat: Repeat, now: u32) {
@@ -680,9 +688,9 @@ pub struct Director {
     /// Story day, 1..11.
     pub day: u8,
     pub holiday: Option<Holiday>,
-    /// Draw against the summed weights rather than a hardcoded 100 when
-    /// routing a walk. The original uses 100, which makes one route's last
-    /// two options unreachable; see `docs/SCHEDULER.md`.
+    /// Draw against the original's hardcoded 100 when routing a walk, rather
+    /// than the summed weights. That makes one route's last two options
+    /// unreachable; see `docs/SCHEDULER.md`.
     pub faithful_router: bool,
     pub stage: Stage,
     activity: Activity,
@@ -701,8 +709,6 @@ pub struct Director {
     /// thing to do, instead puts whatever played most recently on top. With
     /// five scenes on screen at once that is visible.
     order: Vec<(u16, u16)>,
-    /// Files loaded but whose header frame has not been run yet.
-    fresh: Vec<String>,
     /// JOHNWALK.BMP, decoded once. `FILES.VIN` preloads it, and decoding it
     /// per walk frame is 36 LZW passes a tick.
     walk_frames: Option<Rc<Vec<Frame>>>,
@@ -800,7 +806,6 @@ impl Director {
             activity: Activity::Intro { until: INTRO_TICKS },
             programs: HashMap::new(),
             order: Vec::new(),
-            fresh: Vec::new(),
             walk_frames: None,
             standing: None,
             scenery: None,
@@ -845,6 +850,7 @@ impl Director {
     /// starting again every time the screen goes blank.
     pub fn configure(&mut self, s: crate::settings::Settings) {
         self.clock = Clock::Wall { dawn: s.start_time };
+        self.backdrop.allow_sea = s.background;
         self.backdrop.allow_waves = s.waves;
         self.backdrop.allow_clouds = s.clouds;
         self.activity = Activity::Intro { until: s.intro_ticks };
@@ -1186,6 +1192,7 @@ impl Director {
         // wanted before the next one starts asking.
         self.island_state = scenery::ANYWHERE;
         self.backdrop = Backdrop::default();
+        self.backdrop.allow_sea = self.settings.background;
         self.backdrop.allow_waves = self.settings.waves;
         self.backdrop.allow_clouds = self.settings.clouds;
         self.advance_story();
@@ -1265,35 +1272,19 @@ impl Director {
     /// Load a TTM, or hand back the one already loaded. Nothing is run: the
     /// instance list is built from what the file says, and the engine builds
     /// it as the file loads.
+    ///
+    /// The frame before the first scene marker is not run either. Both live
+    /// callers of the frame runner (`seg10:0x1CBE`, `seg10:0x1ED9`) hand it an
+    /// instance's own frame, and an instance starts at its marker. All that
+    /// frame does is load the palette, which is up already, and a still of
+    /// an island, `ISLETEMP.SCR` or `ISLAND2.SCR`, which would cover the
+    /// live one.
     fn program(&mut self, archive: &Archive, name: &str) -> Option<Rc<Program>> {
         if let Some(p) = self.programs.get(name) {
             return Some(Rc::clone(p));
         }
         let p = Rc::new(Program::load(archive, name)?);
         self.programs.insert(name.to_string(), Rc::clone(&p));
-        self.fresh.push(name.to_string());
-        Some(p)
-    }
-
-    /// The same, with the header frame run if it has not been yet.
-    fn ready(&mut self, archive: &Archive, name: &str) -> Option<Rc<Program>> {
-        let p = self.program(archive, name)?;
-        let Some(i) = self.fresh.iter().position(|f| f == name) else {
-            return Some(p);
-        };
-        self.fresh.remove(i);
-        // The header before the first scene marker does the loads.
-        let mut header = Instance::new(Rc::clone(&p));
-        let _ = header.run_frame(&mut self.stage, archive);
-        // Thirty-two of the forty-one scripts load `ISLETEMP.SCR` there, and
-        // it is the island: the same sea, the same horizon, the same palm,
-        // the same ripples -- painted once and frozen. The live one has all
-        // of that and moves, so keep it and let the scene draw over it. The
-        // handful of scripts that load somewhere else (the office, Suzy's
-        // beach) mean it, and those do replace the backdrop.
-        if self.stage.last_screen.as_deref() == Some("ISLETEMP.SCR") {
-            self.restore_island();
-        }
         Some(p)
     }
 
@@ -1355,12 +1346,20 @@ impl Director {
         self.walk_driver(archive)
     }
 
+    /// Pass over a scene that cannot be played, because the archive is
+    /// damaged. Johnny still lands where it would have left him: some scenes
+    /// start from nowhere on the island, and there is no walking out of there.
+    fn skip_scene(&mut self, row: &Scene, why: String) -> bool {
+        self.note(why);
+        self.position = self.landing(row.to);
+        self.cursor += 1;
+        false
+    }
+
     /// Start a scene's ADS sequence: `seg4:0x07A4` onward.
     fn start_scene(&mut self, archive: &Archive, row: &'static Scene) -> bool {
         let Some(file) = self.ads_name(row) else {
-            self.note(format!("scene id {} has no ADS file", row.id));
-            self.cursor += 1;
-            return false;
+            return self.skip_scene(row, format!("scene id {} has no ADS file", row.id));
         };
         // `seg4:0x07DF`: a scene can ask to be drawn 272 pixels to the right
         // of the island, and eight of them do. Everything else follows the
@@ -1379,14 +1378,10 @@ impl Director {
             return true;
         }
         let Some(mut seq) = Sequencer::from_record(archive, file) else {
-            self.note(format!("no ADS record {file}"));
-            self.cursor += 1;
-            return false;
+            return self.skip_scene(row, format!("no ADS record {file}"));
         };
         if !seq.start(row.sequence as u16) {
-            self.note(format!("{file} has no sequence {}", row.sequence));
-            self.cursor += 1;
-            return false;
+            return self.skip_scene(row, format!("{file} has no sequence {}", row.sequence));
         }
         // Build the instance list, which is what draw order is. The engine
         // loads the files an ADS names as the ADS loads and makes one record
@@ -1483,9 +1478,9 @@ impl Director {
         }
         // `seg3:0x01E7`: night by the clock, or because a scene in the queue
         // asked for it. A cutaway clears the screen instead (`seg3:0x01C4`)
-        // and makes no draw at all.
+        // and makes no draw at all, and so does `Background=0`.
         self.scenery_night = self.is_night() || self.backdrop.night;
-        let sea = if self.scenery_night || self.backdrop.cutaway {
+        let sea = if self.scenery_night || self.backdrop.cutaway || !self.backdrop.allow_sea {
             scenery::NIGHT_SEA
         } else {
             scenery::SEAS[self.stage.rng.below(3) as usize]
@@ -1517,6 +1512,7 @@ impl Director {
                 self.set_draw_offset(false);
             }
             None => {
+                self.scenery = None;
                 // No sea in the archive. Fall back to the backdrop the scenes
                 // load themselves, so the island still appears.
                 if let Some(f) = archive.screen("ISLETEMP.SCR") {
@@ -1531,14 +1527,13 @@ impl Director {
     /// One dispatcher pass on the 55ms clock: the ticks that fired since the
     /// last pass, then `pass`. Returns true if the surface changed.
     pub fn tick(&mut self, archive: &Archive) -> bool {
-        self.passes += 1;
-        let fires = fires_for_pass(self.passes);
-        self.pass(archive, fires)
+        self.pass(archive, fires_for_pass(self.passes + 1))
     }
 
     /// One dispatcher pass, `seg4:0x06BF`, after `fires` ticks of the
     /// software clock. Returns true if the surface changed.
     pub fn pass(&mut self, archive: &Archive, fires: u32) -> bool {
+        self.passes += 1;
         // `seg2:0x16CE`, once per tick: the counter, and every delay slot
         // that is not already at zero.
         self.tick += fires;
@@ -1709,8 +1704,13 @@ impl Director {
             self.story_offered += 1;
             self.story_state = 3;
         }
-        self.restore_island();
         self.note(format!("scene over, Johnny at {:?}", self.position));
+        // A cutaway has no island to put back and is always the only entry in
+        // its queue, so its last frame stays until the next one is laid down.
+        if self.backdrop.cutaway {
+            return;
+        }
+        self.restore_island();
         // The scene was drawing its own Johnny; the engine leaves its last
         // frame on screen until the next pass draws over it, but this port
         // has just repainted the island, so he is put back in the pose for
@@ -1841,6 +1841,8 @@ impl Director {
         let Some(pose) = self.standing else {
             return false;
         };
+        // In a flat calm the surf has not just been drawn over the last pose.
+        self.stage.restore_background();
         self.draw_frame(archive, pose);
         if rearm {
             self.walk_delay = WALK_DELAY;
@@ -1953,7 +1955,7 @@ impl Director {
                     if !inst.seek_scene(scene) {
                         inst.exhaust();
                     }
-                    let _ = self.ready(archive, &file);
+                    let _ = self.program(archive, &file);
                     // Back where the instance list has always had it, not on
                     // top: the engine's record was made when the file loaded
                     // and has been sitting there, idle, ever since.
@@ -2012,7 +2014,7 @@ impl Director {
         match self.clock {
             Clock::Wall { dawn } => {
                 let now = self.hhmm.unwrap_or_else(wall_hhmm);
-                self.phase = phase_at(now, dawn);
+                self.phase = phase_at(on_the_half_hour(now), dawn);
             }
             Clock::PerQueue => {
                 self.phase = (self.phase + 1) % PHASES_PER_DAY;
@@ -2075,6 +2077,7 @@ impl Director {
         // The same reset `seg4:0x0633` does before every build.
         self.island_state = scenery::ANYWHERE;
         self.backdrop = Backdrop::default();
+        self.backdrop.allow_sea = self.settings.background;
         self.backdrop.allow_waves = self.settings.waves;
         self.backdrop.allow_clouds = self.settings.clouds;
         self.build_queue();

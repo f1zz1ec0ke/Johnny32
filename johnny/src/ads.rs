@@ -89,9 +89,9 @@ impl Cond {
 /// instance is stepped.
 ///
 /// That single pass is the whole handshake the scripts are built on, and the
-/// order within a pass is what makes it reliable: `seg10:0x1ACB` steps every
-/// instance first and only then interprets the scripts, so a script always
-/// gets to see the state-4 its own scene reached this pass.
+/// order within a pass is what makes it reliable: `seg10:0x1ACB` interprets
+/// the scripts first and only then steps the instances, so a script always
+/// gets to see the state-4 its own scene reached on the pass before.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
 pub enum SceneState {
     /// No record at all, or explicitly cleared to 0.
@@ -632,7 +632,7 @@ impl Sequencer {
     /// A sequence is re-read **from the top** every pass. The engine never
     /// stores the pointer its interpreter stopped at -- `seg10:0x1C18` throws
     /// the return value away -- so a script is not a program with a counter,
-    /// it is a list of guarded rules re-tested against the world every 16ms.
+    /// it is a list of guarded rules re-tested against the world every pass.
     /// That is what makes a cascade work: the block waiting on a scene fires
     /// on the pass that scene ends, however many passes later that is.
     pub fn begin_pass(&mut self) {
@@ -892,9 +892,8 @@ impl Sequencer {
     /// Pick one entry of a random block, as `seg10:0x0CDA` does: sum the
     /// weights, draw below the total, walk until the running total passes it.
     ///
-    /// The original draws `rand() % 100` here rather than against the sum,
-    /// which is a bug where a block's weights do not total 100. That bug is in
-    /// the walk router, not this one — this picker already uses the sum.
+    /// The walk router draws `rand() % 100` whatever its weights come to. This
+    /// one does not have that bug.
     fn pick_random(&mut self, rng: &mut Rng) -> Option<usize> {
         let start = self.pc;
         let mut entries = Vec::new();
