@@ -119,7 +119,8 @@ int main(int argc, const char **argv) {
             fprintf(stderr, "run check.sh instead\n");
             return 2;
         }
-        NSApplication.sharedApplication.activationPolicy = NSApplicationActivationPolicyAccessory;
+        [NSApplication.sharedApplication
+            setActivationPolicy:NSApplicationActivationPolicyAccessory];
         NSBundle *bundle = [NSBundle bundleWithPath:@(argv[1])];
         NSError *error = nil;
         BOOL loaded = [bundle loadAndReturnError:&error];
