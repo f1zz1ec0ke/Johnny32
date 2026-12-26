@@ -5,6 +5,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <ScreenSaver/ScreenSaver.h>
 #include <dlfcn.h>
+#include <malloc/malloc.h>
 #include <sys/resource.h>
 
 #include "johnny_saver.h"
@@ -188,6 +189,28 @@ static void measure(ScreenSaverView *view) {
     [view stopAnimation];
 }
 
+static double megabytes(void) {
+    malloc_statistics_t all;
+    malloc_zone_statistics(NULL, &all);
+    return all.size_in_use / 1048576.0;
+}
+
+/// The system keeps the views it is done with, so they must not keep much.
+static void putAway(ScreenSaverView *view) {
+    double before = megabytes();
+    [view startAnimation];
+    spin(0.5);
+    double running = megabytes() - before;
+    [view stopAnimation];
+    // What it does by itself after half a minute.
+    [view performSelectorOnMainThread:@selector(clear) withObject:nil waitUntilDone:YES];
+    spin(0.5);
+    double after = megabytes() - before;
+    check(contents(view) == nil && after < 5,
+          [NSString stringWithFormat:@"a view that is put away keeps nothing (%.0f MB, then %.0f)",
+                                     running, after]);
+}
+
 /// Draw a view as high as the engine's picture and wider, and hold it to that
 /// picture. Actual size, because Core Graphics smooths what it enlarges here;
 /// the window server, which is what enlarges it on a display, does not.
@@ -312,7 +335,10 @@ int main(int argc, const char **argv) {
         CGFloat scale = one.window.backingScaleFactor;
         measure(two);
         measure(three);
-        measure(display(class, NSMakeRect(0, 0, 2880 / scale, 2160 / scale), YES));
+        ScreenSaverView *four = display(class, NSMakeRect(0, 0, 2880 / scale, 2160 / scale), YES);
+        measure(four);
+        [four performSelectorOnMainThread:@selector(clear) withObject:nil waitUntilDone:YES];
+        putAway(four);
 
         ScreenSaverView *thumbnail = display(class, NSMakeRect(0, 0, 296, 184), YES);
         [thumbnail startAnimation];

@@ -281,7 +281,8 @@ static id image(NSData *pixels, size_t width, size_t height) {
     /// The island, in pixels of the display and not in points.
     size_t _width;
     size_t _height;
-    /// NULL if the picture goes into that a whole number of times.
+    /// NULL until there is something to enlarge. It holds some thirty
+    /// megabytes for a 4K display, so a view that is put away must not keep it.
     JCEnlarger *_enlarger;
 
     NSWindow *_sheet;
@@ -321,8 +322,13 @@ static id image(NSData *pixels, size_t width, size_t height) {
 }
 
 - (void)dealloc {
+    [self freeEnlarger];
+}
+
+- (void)freeEnlarger {
     if (_enlarger) {
         jc_enlarger_free(_enlarger);
+        _enlarger = NULL;
     }
 }
 
@@ -347,11 +353,7 @@ static id image(NSData *pixels, size_t width, size_t height) {
     if (width != _width || height != _height) {
         _width = width;
         _height = height;
-        if (_enlarger) {
-            jc_enlarger_free(_enlarger);
-        }
-        BOOL whole = width % JC_WIDTH == 0 && height % JC_HEIGHT == 0;
-        _enlarger = whole ? NULL : jc_enlarger_new(width, height);
+        [self freeEnlarger];
     }
 
     CGFloat w = width / scale, h = height / scale;
@@ -365,11 +367,19 @@ static id image(NSData *pixels, size_t width, size_t height) {
     [CATransaction commit];
 }
 
-/// The picture at the size of the island. Core Animation could enlarge it, but
-/// makes some dots wider than others: see `enlarge.rs`.
+/// The picture at the size of the island. Core Animation can do that itself
+/// when it goes in a whole number of times. Otherwise it would make some dots
+/// wider than others: see `enlarge.rs`.
 - (id)contents {
-    if (!_picture || !_enlarger) {
-        return _picture ? image(_picture, JC_WIDTH, JC_HEIGHT) : nil;
+    if (!_picture) {
+        [self freeEnlarger];
+        return nil;
+    }
+    if (_width % JC_WIDTH == 0 && _height % JC_HEIGHT == 0) {
+        return image(_picture, JC_WIDTH, JC_HEIGHT);
+    }
+    if (!_enlarger) {
+        _enlarger = jc_enlarger_new(_width, _height);
     }
     const uint32_t *pixels = jc_enlarge(_enlarger, _picture.bytes);
     size_t length = _width * _height * sizeof *pixels;
