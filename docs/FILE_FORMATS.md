@@ -103,7 +103,8 @@ bytes.
 ## Images
 
 Sprites and backgrounds are 4bpp, two pixels per byte, high nibble first, rows
-padded to a byte boundary. Backgrounds are 640x350 (sea screens 640x480).
+padded to a byte boundary. Four backgrounds are 640x350
+(`JOFFICE`, `ISLAND2`, `ISLETEMP`, `THEEND`) and the other six 640x480.
 
 `.BMP` `INF:`:
 

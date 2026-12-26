@@ -72,7 +72,7 @@ points plus a non-standard `AdsControlDialog` (a developer scene picker).
 | --- | --- | --- |
 | `.BMP` | 117 | sprite sheets, 2,392 frames total |
 | `.TTM` | 41 | per-scene animation scripts |
-| `.SCR` | 10 | 640x350 backgrounds |
+| `.SCR` | 10 | backgrounds: four 640x350, six 640x480 |
 | `.ADS` | 10 | scene sequencing scripts |
 | `.PAL` | 1 | the 256-entry palette |
 | `.VIN` | 1 | `FILES.VIN`, a preload list |

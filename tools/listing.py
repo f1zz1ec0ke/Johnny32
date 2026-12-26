@@ -1,4 +1,4 @@
-"""Check the oracle listing in the Readme against what the oracle just said.
+"""Check the oracle listing in docs/CHECKING.md against what the oracle just said.
 
     python3 tools/oracle.py > out.txt
     python3 tools/listing.py out.txt
@@ -19,7 +19,7 @@ BLOCK = re.compile(r'^  (\w+)\s+(\d+) answers, all identical$')
 
 
 def listed(path):
-    """The name/count pairs in the Readme's fenced oracle listing."""
+    """The name/count pairs in the notes' fenced oracle listing."""
     out = []
     for line in open(path, encoding='utf-8'):
         m = BLOCK.match(line.rstrip('\n'))
@@ -32,26 +32,26 @@ def main():
     if len(sys.argv) < 2:
         raise SystemExit('usage: listing.py <oracle output>')
     real = listed(sys.argv[1])
-    doc = listed('Readme.md')
+    doc = listed('docs/CHECKING.md')
     if not real:
         print('no oracle output to compare against')
         return 1
     if not doc:
-        print('no listing found in Readme.md')
+        print('no listing found in docs/CHECKING.md')
         return 1
     if real == doc:
         print('listing     %d queries, matching what the oracle printed'
               % len(real))
         return 0
-    print('the Readme listing and the oracle disagree:')
+    print('docs/CHECKING.md and the oracle disagree:')
     for name, n in real:
         was = dict(doc).get(name)
         if was != n:
-            print('  %-10s Readme says %s, the oracle says %d'
+            print('  %-10s the notes say %s, the oracle says %d'
                   % (name, was if was is not None else 'nothing', n))
     for name, n in doc:
         if name not in dict(real):
-            print('  %-10s in the Readme, not in the oracle' % name)
+            print('  %-10s in the notes, not in the oracle' % name)
     if [n for n, _c in real] != [n for n, _c in doc]:
         print('  (the order differs too)')
     return 1

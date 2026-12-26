@@ -27,6 +27,9 @@ fn main() -> ExitCode {
     let seed: u64 = tool::number(args.next(), 0x15_1A2D, USAGE);
 
     let settings = Settings::load(&Settings::path()).with_env();
+    if std::env::var_os("JC_DAY").is_some() && !(1..=11).contains(&settings.story_offered) {
+        tool::stop("JC_DAY is a day of the story, 1 to 11");
+    }
     let original = tool::original(&settings);
     let (archive, pack) = (&original.archive, &original.art);
 

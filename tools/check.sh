@@ -25,7 +25,7 @@
 #               over every compressed leaf in the archive, its own TTM
 #               interpreter run over every frame of every script, and its
 #               own per-tick pass driven a scene at a time
-#   listing     the oracle listing in the Readme against what the oracle just
+#   listing     the oracle listing in docs/CHECKING.md against what it just
 #               said -- quoted output can be checked like output, and twice
 #               a number in the prose has gone stale unnoticed
 #   reach       and where those questions went: how much of the scripts the
