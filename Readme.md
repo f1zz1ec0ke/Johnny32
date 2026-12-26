@@ -111,8 +111,13 @@ Dates and times come from your computer's clock, in your own time zone.
 
 ## Settings
 
-On a Mac, use **Options** in System Settings. On Windows, the settings are in a
-text file called `johnny.ini`, next to the screensaver:
+You can change the sound, clouds, waves, speed and the time his day starts.
+
+* **On a Mac**, click **Options** next to the screen saver in System Settings.
+* **On Windows**, click **Settings** in the Screen Saver window.
+
+On Windows, you can also edit the settings by hand. They are in a text file
+called `johnny.ini`, next to the screensaver:
 
 ```ini
 [ScreenSaver.ScreenAntics]
@@ -225,8 +230,8 @@ as in `JC_DATE=1992-12-25 ./johnny/target/release/jcisland 600`.
 | `JC_ART=folder` | where your own artwork is |
 | `JC_CONFIG=file` | which settings file to use |
 
-The Windows screensaver takes the usual options: `/s` runs it, `/c` shows
-information about the settings, and `/p` draws the small preview.
+The Windows screensaver takes the usual options: `/s` runs it, `/c` opens
+the settings window, and `/p` draws the small preview.
 
 ### Exploring the original
 
@@ -246,6 +251,13 @@ needs `pip install capstone`.
 ```sh
 bash tools/check.sh       # everything, in about half an hour
 bash mac/check.sh         # the finished Mac screensaver, on a Mac
+```
+
+On Windows, this runs the finished screensaver and checks it. It uses the
+screen and keyboard for about half a minute:
+
+```sh
+powershell -ExecutionPolicy Bypass -File tools\check_windows.ps1
 ```
 
 To build the Windows screensaver on Linux:
