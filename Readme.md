@@ -260,6 +260,10 @@ screen and keyboard for about half a minute:
 powershell -ExecutionPolicy Bypass -File tools\check_windows.ps1
 ```
 
+GitHub runs the quick Linux checks each time you push. The Mac and Windows
+checks cost more, so they wait for you: open the **Actions** page, choose
+**ci**, and press **Run workflow**. They also run for pull requests.
+
 To build the Windows screensaver on Linux:
 
 ```sh

@@ -89,6 +89,20 @@ function Photograph($x, $y, $w, $h, $name) {
     @{ Colours = $colours.Count; Bytes = $bytes; Stride = $bits.Stride; Hash = [BitConverter]::ToString([Security.Cryptography.MD5]::Create().ComputeHash($bytes)) }
 }
 
+# How many colours the dots have on the main screen, if it is big enough for
+# the middle of each to be a pixel of its own.
+function Dots-In($photograph) {
+    $all = [Windows.Forms.SystemInformation]::VirtualScreen
+    $m = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+    # The same sum as the screensaver's own `fit`.
+    $w, $h = $m.Width, [Math]::Floor($m.Width * 480 / 640)
+    if ($h -gt $m.Height) { $w, $h = [Math]::Floor($m.Height * 640 / 480), $m.Height }
+    if ($h -lt 960) { return 0 }
+    $x = $m.X - $all.X + [Math]::Floor(($m.Width - $w) / 2)
+    $y = $m.Y - $all.Y + [Math]::Floor(($m.Height - $h) / 2)
+    [User]::DotColours($photograph.Bytes, $photograph.Stride, $x, $y, $w, $h)
+}
+
 function Settings-In($path) {
     $all = @{}
     if (Test-Path $path) {
@@ -175,14 +189,8 @@ CurrentDay=25
     $covers = $box.L -eq $screen.X -and $box.T -eq $screen.Y -and $box.R -eq $screen.Right -and $box.B -eq $screen.Bottom
     $scale = [User]::GetDpiForWindow($form.Handle) * 100 / 96
     Check $covers "it covers all $($screen.Width) by $($screen.Height) pixels, at $scale%"
-    # The same sum as the screensaver's own `fit`.
-    $m = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-    $w, $h = $m.Width, [Math]::Floor($m.Width * 480 / 640)
-    if ($h -gt $m.Height) { $w, $h = [Math]::Floor($m.Height * 640 / 480), $m.Height }
-    if ($h -ge 960) {
-        $x = $m.X - $screen.X + [Math]::Floor(($m.Width - $w) / 2)
-        $y = $m.Y - $screen.Y + [Math]::Floor(($m.Height - $h) / 2)
-        $dots = [User]::DotColours($two.Bytes, $two.Stride, $x, $y, $w, $h)
+    $dots = Dots-In $two
+    if ($dots) {
         Check ($dots -gt 7 -and $dots -le 16) "and every dot is sharp ($dots colours)"
     } else {
         "--    this screen is too small to tell whether every dot is sharp"
@@ -192,6 +200,17 @@ CurrentDay=25
     [User]::keybd_event(0x20, 0, 0, [UIntPtr]::Zero)
     [User]::keybd_event(0x20, 0, 2, [UIntPtr]::Zero)
     Check (Pause-For 5 { $p.HasExited }) 'a key ends it'
+    if ($dots -and $scale -gt 100) {
+        # Make Windows stretch it after all, to see that we would notice.
+        $env:__COMPAT_LAYER = 'DPIUNAWARE'
+        $running += $p = Start-Process $saver '/s' -PassThru
+        $null = Pause-For 5
+        $dots = Dots-In (Photograph $screen.X $screen.Y $screen.Width $screen.Height)
+        Check ($dots -gt 16) "stretched by Windows, the dots would not be sharp ($dots colours)"
+        Remove-Item env:__COMPAT_LAYER
+        Stop-Process $p -Force
+        $null = Pause-For 5 { $p.HasExited }
+    }
 
     # ---- a folder this user cannot write to ----
     Remove-Item $ini
