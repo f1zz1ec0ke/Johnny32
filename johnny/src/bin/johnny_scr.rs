@@ -291,8 +291,8 @@ fn windows_main() {
         match msg {
             WM_ERASEBKGND => 1, // we paint every frame; do not flicker
             WM_PAINT => {
-                // Something uncovered us. The next frame repaints the island
-                // anyway; the bars around it have to be asked for.
+                // Something uncovered us. The picture may be a still one, and
+                // the bars around it are otherwise painted only once.
                 LETTERBOX.store(true, Ordering::Relaxed);
                 DefWindowProcW(hwnd, msg, w, l)
             }
@@ -628,7 +628,7 @@ fn windows_main() {
                 }
             }
 
-            if !drew {
+            if !drew && !LETTERBOX.load(Ordering::Relaxed) {
                 continue;
             }
 
