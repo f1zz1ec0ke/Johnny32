@@ -61,8 +61,9 @@ static ScreenSaverView *display(Class class, NSRect frame, BOOL preview) {
     return view;
 }
 
-/// Draw a view and hold it to the engine's own picture: twice the size, with
-/// black either side.
+/// Draw a view as high as the engine's picture and wider, and hold it to that
+/// picture. Actual size, because Core Graphics smooths what it enlarges here;
+/// the window server, which is what enlarges it on a display, does not.
 static void comparePicture(ScreenSaverView *view, const uint32_t *want) {
     int width = (int)view.bounds.size.width, height = (int)view.bounds.size.height;
     uint32_t *got = calloc((size_t)width * (size_t)height, sizeof *got);
@@ -75,7 +76,7 @@ static void comparePicture(ScreenSaverView *view, const uint32_t *want) {
     CGContextRelease(context);
     CGColorSpaceRelease(space);
 
-    int left = (width - 2 * JC_WIDTH) / 2;
+    int left = (width - JC_WIDTH) / 2;
     int wrong = 0, lit = 0, spill = 0;
     for (int y = 0; y < height; y++) {
         for (int x = 0; x < width; x++) {
@@ -84,7 +85,7 @@ static void comparePicture(ScreenSaverView *view, const uint32_t *want) {
                 spill += pixel != 0;
                 continue;
             }
-            uint32_t source = want[y / 2 * JC_WIDTH + (x - left) / 2] & 0xFFFFFF;
+            uint32_t source = want[y * JC_WIDTH + x - left] & 0xFFFFFF;
             lit += source != 0;
             for (int shift = 0; shift < 24; shift += 8) {
                 if (abs((int)(pixel >> shift & 255) - (int)(source >> shift & 255)) > 2) {
@@ -141,12 +142,15 @@ int main(int argc, const char **argv) {
         JCLocalTime noon = {.year = 2026, .month = 7, .day = 1, .hour = 12, .minute = 0};
         jc_step(engine, 0, noon);
         check(jc_step(engine, 100, noon), @"the engine draws its title card");
-        ScreenSaverView *one = display(class, NSMakeRect(0, 0, 1440, 960), YES);
-        ScreenSaverView *two = display(class, NSMakeRect(0, 0, 1024, 768), YES);
+        ScreenSaverView *one = display(class, NSMakeRect(0, 0, 800, JC_HEIGHT), YES);
+        ScreenSaverView *two = display(class, NSMakeRect(0, 0, 1440, 960), YES);
         [one startAnimation];
         [two startAnimation];
         spin(0.5);
         comparePicture(one, jc_picture(engine));
+        check(CGRectEqualToRect(island(two).frame, CGRectMake(80, 0, 1280, 960)),
+              @"a bigger display gets a bigger island, in proportion");
+        check([island(two).magnificationFilter isEqual:kCAFilterNearest], @"with square pixels");
         jc_close(engine);
         [one stopAnimation];
         [two stopAnimation];
