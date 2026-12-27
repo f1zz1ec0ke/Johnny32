@@ -7,6 +7,7 @@
 #import <ScreenSaver/ScreenSaver.h>
 #include <dlfcn.h>
 #include <mach/mach.h>
+#include <malloc/malloc.h>
 #include <sys/resource.h>
 
 #include "johnny_saver.h"
@@ -209,7 +210,16 @@ static void measure(ScreenSaverView *view) {
     [view stopAnimation];
 }
 
-static double megabytes(void) {
+/// Memory this program has asked for and not given back.
+static double heap(void) {
+    malloc_statistics_t all;
+    malloc_zone_statistics(NULL, &all);
+    return all.size_in_use / 1048576.0;
+}
+
+/// All the memory the system counts against this program. It includes some that
+/// was given back, which is kept for a while in case it is wanted again.
+static double footprint(void) {
     task_vm_info_data_t all;
     mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
     task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&all, &count);
@@ -217,27 +227,46 @@ static double megabytes(void) {
 }
 
 /// The system keeps the views it is done with and makes new ones, so what they
-/// keep adds up. What the first leaves behind may be a cache; another as much
-/// from each of the rest is a leak.
+/// keep adds up.
 static void putAway(Class class, NSRect frame) {
-    double most = 0, left[3];
-    for (int i = 0; i < 3; i++) {
+    NSHashTable *surfaces = [NSHashTable weakObjectsHashTable];
+    NSMutableString *footprints = [NSMutableString string];
+    double before = heap(), most = 0, first = 0, last = 0;
+    NSUInteger seen = 0;
+    for (int i = 0; i < 8; i++) {
         @autoreleasepool {
             ScreenSaverView *view = display(class, frame, YES);
             [view startAnimation];
-            spin(0.7);
-            most = MAX(most, megabytes());
+            for (int j = 0; j < 7; j++) {
+                spin(0.1);
+                id shown = island(view).contents;
+                if (shown) {
+                    [surfaces addObject:shown];
+                }
+            }
+            most = MAX(most, heap() - before);
+            seen = MAX(seen, surfaces.allObjects.count);
             [view stopAnimation];
             // What it does by itself after half a minute.
             [view performSelectorOnMainThread:@selector(clear) withObject:nil waitUntilDone:YES];
         }
-        spin(0.5);
-        left[i] = megabytes();
+        spin(0.3);
+        last = footprint();
+        first = i ? first : last;
+        [footprints appendFormat:@" %.0f", last];
     }
-    check(most > left[0] + 40 && left[2] < left[0] + 10,
-          [NSString stringWithFormat:@"views that are put away do not add up: %.0f MB for one, "
-                                     @"then %.0f, %.0f and %.0f",
-                                     most, left[0], left[1], left[2]]);
+    double after = heap() - before;
+    NSUInteger kept = surfaces.allObjects.count;
+    check(most > 20 && after < 5,
+          [NSString stringWithFormat:@"views that are put away give back their memory: %.0f MB, "
+                                     @"then %.0f",
+                                     most, after]);
+    check(seen > 1 && kept == 0,
+          [NSString stringWithFormat:@"and what they shared with the window server: %lu, then %lu",
+                                     (unsigned long)seen, (unsigned long)kept]);
+    // One picture of this size from each would be 24 MB a time.
+    check(last - first < 100,
+          [NSString stringWithFormat:@"so eight of them do not add up:%@ MB", footprints]);
 }
 
 /// Draw a view as high as the engine's picture and wider, and hold it to that
