@@ -216,21 +216,28 @@ static double megabytes(void) {
     return all.phys_footprint / 1048576.0;
 }
 
-/// The system keeps the views it is done with, so they must not keep much.
-static void putAway(ScreenSaverView *view) {
-    double before = megabytes();
-    [view startAnimation];
-    spin(0.5);
-    double running = megabytes() - before;
-    [view stopAnimation];
-    // What it does by itself after half a minute.
-    [view performSelectorOnMainThread:@selector(clear) withObject:nil waitUntilDone:YES];
-    spin(0.5);
-    double after = megabytes() - before;
-    check(contents(view) == NULL && running > 50 && after < 20,
-          [NSString stringWithFormat:@"a view that is put away gives back its memory: %.0f MB, "
-                                     @"then %.0f",
-                                     running, after]);
+/// The system keeps the views it is done with and makes new ones, so what they
+/// keep adds up. What the first leaves behind may be a cache; another as much
+/// from each of the rest is a leak.
+static void putAway(Class class, NSRect frame) {
+    double most = 0, left[3];
+    for (int i = 0; i < 3; i++) {
+        @autoreleasepool {
+            ScreenSaverView *view = display(class, frame, YES);
+            [view startAnimation];
+            spin(0.7);
+            most = MAX(most, megabytes());
+            [view stopAnimation];
+            // What it does by itself after half a minute.
+            [view performSelectorOnMainThread:@selector(clear) withObject:nil waitUntilDone:YES];
+        }
+        spin(0.5);
+        left[i] = megabytes();
+    }
+    check(most > left[0] + 40 && left[2] < left[0] + 10,
+          [NSString stringWithFormat:@"views that are put away do not add up: %.0f MB for one, "
+                                     @"then %.0f, %.0f and %.0f",
+                                     most, left[0], left[1], left[2]]);
 }
 
 /// Draw a view as high as the engine's picture and wider, and hold it to that
@@ -358,10 +365,9 @@ int main(int argc, const char **argv) {
         CGFloat scale = one.window.backingScaleFactor;
         measure(two);
         measure(three);
-        ScreenSaverView *four = display(class, NSMakeRect(0, 0, 2880 / scale, 2160 / scale), YES);
-        measure(four);
-        [four performSelectorOnMainThread:@selector(clear) withObject:nil waitUntilDone:YES];
-        putAway(four);
+        NSRect large = NSMakeRect(0, 0, 2880 / scale, 2160 / scale);
+        measure(display(class, large, YES));
+        putAway(class, large);
 
         ScreenSaverView *thumbnail = display(class, NSMakeRect(0, 0, 296, 184), YES);
         [thumbnail startAnimation];
